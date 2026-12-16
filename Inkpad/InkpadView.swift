@@ -32,6 +32,16 @@ private struct NotebookEditorView: View {
                     .padding(24)
             }
         }
+        .overlay(alignment: .topLeading) {
+            if editor.showsSidebar {
+                PageSidebar(notebook: notebook, thumbnails: notebook.thumbnails)
+                    .padding(.leading, 8)
+                    .padding(.top, 74)
+                    .padding(.bottom, 8)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            }
+        }
+        .animation(.smooth(duration: 0.3), value: editor.showsSidebar)
         .overlay(alignment: .top) {
             GlassGroup(spacing: 8) {
                 VStack(spacing: 8) {
@@ -86,6 +96,12 @@ private struct NotebookEditorView: View {
 
     private func toolbarContent(compact: Bool) -> some View {
         HStack(spacing: compact ? 0 : 5) {
+            toolButton("Pages", symbol: "sidebar.leading", selected: editor.showsSidebar) {
+                notebook.openStrip = nil
+                editor.showsSidebar.toggle()
+            }
+            if !compact { divider }
+
             Button {
                 notebook.tapWritingTool()
             } label: {
@@ -393,7 +409,7 @@ private struct CheckmarkToggleStyle: ToggleStyle {
     }
 }
 
-private extension View {
+extension View {
     /// The one look shared by the toolbar and every strip and hint below it: Liquid Glass on
     /// iOS 26 and later (morphing between panels that share a namespace), frosted material before.
     @ViewBuilder
@@ -523,4 +539,5 @@ private struct PageStrip: UIViewRepresentable {
 @MainActor private final class EditorState: ObservableObject {
     @Published var pickedPhoto: PhotosPickerItem?
     @Published var awaitingPastePoint = false
+    @Published var showsSidebar = false
 }

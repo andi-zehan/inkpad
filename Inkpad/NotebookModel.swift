@@ -44,6 +44,7 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
 
     /// One history for the whole notebook. Page canvases return it as their undo manager.
     let undoManager = UndoManager()
+    let thumbnails = PageThumbnails()
     /// Nil when the notebook could not be opened; then nothing is ever saved over it.
     private var store: NotebookStore?
     private var dirtyPages: Set<UUID> = []
@@ -230,13 +231,56 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
     }
 
     /// Appends an empty page and shows it. The page gets a file on its first save.
-    /// Undoable like any other edit.
+    /// Undoable like any other edit, as are all page operations below.
     func addPage() {
+        insertNewPage(at: pages.count)
+    }
+
+    /// Inserts an empty page at `index` and shows it.
+    func insertNewPage(at index: Int) {
         guard store != nil, !pages.isEmpty else { return }
+        insert(makePage(), at: index)
+    }
+
+    /// Inserts a copy of a page (ink and photos) after it and shows the copy.
+    func duplicatePage(_ page: PageModel) {
+        guard store != nil, !page.hasUnreadableDrawing, let index = pages.firstIndex(where: { $0 === page }) else { return }
+        let copy = makePage { copy in
+            copy.load(drawing: PKDrawing(strokes: SelectionStrokeIdentity.refreshed(page.drawing.strokes)),
+                      photos: page.photos.map { PagePhoto(id: UUID(), image: $0.image, frame: $0.frame, imageData: $0.imageData) })
+        }
+        insert(copy, at: index + 1)
+    }
+
+    /// Deletes a page. The last page of a notebook can't be deleted.
+    func deletePage(_ page: PageModel) {
+        guard store != nil else { return }
+        remove(page)
+    }
+
+    var canDeletePages: Bool { store != nil && pages.count > 1 }
+
+    /// Moves a page to `destination`, its index once moved. The page on screen stays on screen.
+    func movePage(from source: Int, to destination: Int) {
+        guard store != nil, pages.indices.contains(source), pages.indices.contains(destination), source != destination
+        else { return }
+        let shown = currentPage
+        var reordered = pages
+        reordered.insert(reordered.remove(at: source), at: destination)
+        guard saveOrder(reordered.map(\.id)) else { return }
+        undoManager.registerUndo(withTarget: self) { notebook in notebook.movePage(from: destination, to: source) }
+        pages = reordered
+        currentPageIndex = pages.firstIndex { $0 === shown } ?? 0
+        updateUndoStateSoon()
+    }
+
+    /// A new page for this notebook, with content loaded before it starts reporting edits.
+    private func makePage(loading content: (PageModel) -> Void = { _ in }) -> PageModel {
         let page = PageModel(size: currentPage.size, undoManager: undoManager)
         attach(page)
+        content(page)
         page.activate()
-        insert(page, at: pages.count)
+        return page
     }
 
     /// Puts a page into the notebook at `index` and shows it, registering its removal as
@@ -251,8 +295,9 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
         openStrip = nil
         pages.insert(page, at: index)
         currentPageIndex = index
-        // A page brought back by redo has no file any more; save it again.
+        // A copy, or a page brought back by redo, has no file yet; save it.
         if page.hasInk || !page.photos.isEmpty { dirtyPages.insert(page.id) }
+        thumbnails.set(PageThumbnails.render(page), for: page.id)
         updateUndoStateSoon()
         scheduleSave()
     }
@@ -270,6 +315,7 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
         openStrip = nil
         pages.remove(at: index)
         dirtyPages.remove(page.id)
+        thumbnails.remove(page.id)
         try? store?.deletePage(page.id)
         // Keep showing the same page, or the one before the removed page if it was shown.
         currentPageIndex = pages.firstIndex(where: { $0 === shown }) ?? max(0, index - 1)
@@ -404,12 +450,36 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
             do {
                 try store.savePage(page.id, drawing: page.drawing, photos: page.photos)
                 dirtyPages.remove(page.id)
+                refreshThumbnail(page, in: store)
             } catch {
                 failed = true
             }
         }
         if failed { errorMessage = saveFailedMessage }
         else if errorMessage == saveFailedMessage { errorMessage = nil }
+    }
+
+    // MARK: Thumbnails
+
+    /// Makes sure the page has a thumbnail: the cached one if it's current, otherwise a
+    /// new rendering (saved to the cache only once the page itself is saved).
+    func loadThumbnail(for page: PageModel) {
+        guard thumbnails.image(for: page.id) == nil else { return }
+        if !dirtyPages.contains(page.id), let store, let data = store.loadThumbnail(page.id),
+           let image = UIImage(data: data) {
+            thumbnails.set(image, for: page.id)
+        } else if let store, !dirtyPages.contains(page.id) {
+            refreshThumbnail(page, in: store)
+        } else {
+            thumbnails.set(PageThumbnails.render(page), for: page.id)
+        }
+    }
+
+    private func refreshThumbnail(_ page: PageModel, in store: NotebookStore) {
+        let image = PageThumbnails.render(page)
+        thumbnails.set(image, for: page.id)
+        // Only a cache: if writing fails, it is rendered again next time.
+        if let png = image.pngData() { try? store.saveThumbnail(page.id, png: png) }
     }
 
     private func restore(_ page: PageModel, from store: NotebookStore) {

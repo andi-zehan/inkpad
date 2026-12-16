@@ -105,11 +105,33 @@ struct NotebookStore {
         try DrawingStore(url: pageURL(id)).savePage(drawing, photos: photos)
     }
 
-    /// Removes a page's file, if it has one. Call after the page left the manifest.
+    /// Removes a page's file and thumbnail, if it has them. Call after the page left the manifest.
     func deletePage(_ id: UUID) throws {
+        try? FileManager.default.removeItem(at: thumbnailURL(id))
         let url = pageURL(id)
         guard FileManager.default.fileExists(atPath: url.path) else { return }
         try FileManager.default.removeItem(at: url)
+    }
+
+    // MARK: Thumbnails
+
+    var thumbsURL: URL { url.appendingPathComponent("thumbs", isDirectory: true) }
+    func thumbnailURL(_ id: UUID) -> URL { thumbsURL.appendingPathComponent("\(id.uuidString).png") }
+
+    /// The cached thumbnail (PNG data), or nil if there is none or it is older than the page file.
+    /// Thumbnails are only a cache: any problem reading one just means rendering it again.
+    func loadThumbnail(_ id: UUID) -> Data? {
+        let manager = FileManager.default
+        guard let thumbDate = (try? manager.attributesOfItem(atPath: thumbnailURL(id).path))?[.modificationDate] as? Date
+        else { return nil }
+        if let pageDate = (try? manager.attributesOfItem(atPath: pageURL(id).path))?[.modificationDate] as? Date,
+           pageDate > thumbDate { return nil }
+        return try? Data(contentsOf: thumbnailURL(id))
+    }
+
+    func saveThumbnail(_ id: UUID, png: Data) throws {
+        try FileManager.default.createDirectory(at: thumbsURL, withIntermediateDirectories: true)
+        try png.write(to: thumbnailURL(id), options: .atomic)
     }
 
     /// Builds a complete package in a temporary folder and moves it into place, so a

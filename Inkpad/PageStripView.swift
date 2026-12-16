@@ -92,6 +92,9 @@ final class PageStripView: UIView, UIScrollViewDelegate {
     /// Scrolls to `current` if it isn't the page on screen (a new page, or undo elsewhere).
     func update(pages: [PageModel], current: Int) {
         if pages.map(\.id) != slots.map(\.page.id) {
+            // Keep the page on screen where it is (a reorder or a page added elsewhere just
+            // moves the pages around it); if it was removed, go straight to the new current page.
+            let shownID = slots.indices.contains(currentIndex) ? slots[currentIndex].page.id : nil
             let existing = Dictionary(uniqueKeysWithValues: slots.map { ($0.page.id, $0) })
             for slot in slots where !pages.contains(where: { $0.id == slot.page.id }) {
                 slot.pageView.setLive(false)
@@ -105,7 +108,11 @@ final class PageStripView: UIView, UIScrollViewDelegate {
                 pager.addSubview(slot)
                 return slot
             }
-            currentIndex = min(currentIndex, slots.count - 1)
+            if let shownID, let index = pages.firstIndex(where: { $0.id == shownID }) {
+                currentIndex = index
+            } else {
+                currentIndex = min(max(current, 0), slots.count - 1)
+            }
             layoutPages()
         }
         guard slots.indices.contains(current), current != currentIndex else { return }
@@ -366,6 +373,7 @@ final class PageView: UIView {
 
     static let paper = UIColor(red: 0.992, green: 0.986, blue: 0.968, alpha: 1)
     static let gridSpacing: CGFloat = 28
+    static let gridColor = UIColor(red: 0.55, green: 0.64, blue: 0.72, alpha: 0.28)
 
     init(page: PageModel) {
         self.page = page
@@ -379,7 +387,7 @@ final class PageView: UIView {
 
         grid.frame = bounds
         grid.path = Self.gridPath(size: page.size)
-        grid.strokeColor = UIColor(red: 0.55, green: 0.64, blue: 0.72, alpha: 0.28).cgColor
+        grid.strokeColor = Self.gridColor.cgColor
         grid.fillColor = nil
         layer.addSublayer(grid)
 

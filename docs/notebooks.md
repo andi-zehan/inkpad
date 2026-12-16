@@ -151,7 +151,7 @@ As built in phase 3 (`Inkpad/NotebookStore.swift`):
 - `notebook.json` holds `version`, `id`, `name`, `orientation`, `pageWidth`, `pageHeight`, `pages` (order) and `created`. No modified date: saving a page never rewrites it. The library can use page file dates instead.
 - A page has no file until it is first saved. New notebooks are built in a `.creating-<id>` folder and moved into place.
 - Unreadable files, or a newer `version`, are reported and never overwritten: the notebook opens as one locked page and nothing saves. An unreadable page is locked on its own.
-- `thumbs/` comes with the sidebar (phase 5).
+- `thumbs/<page-uuid>.png` (phase 5): 320 px wide, rendered like the page (paper, grid, photos, ink) and rewritten after each save of that page. A thumbnail older than its page file is ignored and rendered again; deleting a page deletes its thumbnail. Failing to write one is harmless.
 
 ### PDF export
 
@@ -164,7 +164,7 @@ As built in phase 3 (`Inkpad/NotebookStore.swift`):
 2. **Model split. Done.** Split `InkpadModel` into the notebook level and page level. Still one page on screen. No visible change.
 3. **Notebook storage. Done.** The notebook package format, saving per page, migrating the existing drawing, fixing A4 page coordinates.
 4. **Paging and gestures. Done; to check on a real iPad:** palm filter thresholds (`StripTouchObserver.palmRadius`, `pencilGrace`; strengthened once to 60 pt and 0.5 s), accidental page turns while writing, and undoing a stroke on another page (PencilKit's undo on a canvas that isn't live). Sideways paging, one-finger navigation with palm filters, pinch to zoom, resetting to fit on page change, swipe-and-hold "+", the shared undo history across pages. Remove "Move page" mode. Draw the grid per page.
-5. **Thumbnail sidebar.** Cached thumbnails, toolbar button, reorder, delete, duplicate, insert.
+5. **Thumbnail sidebar. Built (2026-12-16).** A floating panel on the leading edge (`Inkpad/PageSidebar.swift`), opened by the **Pages** toolbar button. Tap a thumbnail to go there; drag to reorder; long-press for New Page Before, New Page After, Duplicate and Delete (off for the last page); Add Page at the end. Every action is an undo step, and the page on screen stays on screen when pages move. The panel floats over the pages rather than pushing them aside. Cached thumbnails, toolbar button, reorder, delete, duplicate, insert.
 6. **Library.** Files-style grid of folders and notebooks with first-page covers, names and renaming, creating a notebook (choose portrait or landscape), moving between folders.
 7. **PDF export.**
 

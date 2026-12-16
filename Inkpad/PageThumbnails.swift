@@ -1,0 +1,49 @@
+import PencilKit
+import UIKit
+
+/// Small images of a notebook's pages for the sidebar, kept in memory and in the
+/// notebook's `thumbs/` folder. A separate object, so only views showing thumbnails
+/// redraw when one changes.
+@MainActor
+final class PageThumbnails: ObservableObject {
+    /// Thumbnail width in pixels: the sidebar shows them about 150 pt wide.
+    static let pixelWidth: CGFloat = 320
+
+    @Published private(set) var images: [UUID: UIImage] = [:]
+
+    func image(for id: UUID) -> UIImage? { images[id] }
+
+    func set(_ image: UIImage, for id: UUID) { images[id] = image }
+
+    func remove(_ id: UUID) { images[id] = nil }
+
+    /// Paper, grid, photos, then ink, like the page on screen.
+    static func render(_ page: PageModel) -> UIImage {
+        let scale = pixelWidth / page.size.width
+        let size = CGSize(width: pixelWidth, height: (page.size.height * scale).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let drawing = page.drawing
+        let bounds = CGRect(origin: .zero, size: page.size)
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            let cg = context.cgContext
+            PageView.paper.setFill()
+            cg.fill(CGRect(origin: .zero, size: size))
+            cg.scaleBy(x: scale, y: scale)
+
+            cg.setStrokeColor(PageView.gridColor.cgColor)
+            cg.setLineWidth(1 / scale)
+            var x = PageView.gridSpacing
+            while x < bounds.width { cg.move(to: CGPoint(x: x, y: 0)); cg.addLine(to: CGPoint(x: x, y: bounds.height)); x += PageView.gridSpacing }
+            var y = PageView.gridSpacing
+            while y < bounds.height { cg.move(to: CGPoint(x: 0, y: y)); cg.addLine(to: CGPoint(x: bounds.width, y: y)); y += PageView.gridSpacing }
+            cg.strokePath()
+
+            for photo in page.photos { photo.image.draw(in: photo.frame) }
+            if !drawing.strokes.isEmpty {
+                drawing.image(from: bounds, scale: scale).draw(in: bounds)
+            }
+        }
+    }
+}

@@ -75,6 +75,88 @@ final class PageStripUITests: XCTestCase {
     }
 }
 
+/// The thumbnail sidebar: going to pages, page actions and reordering, all undoable.
+final class PageSidebarUITests: XCTestCase {
+    private var app: XCUIApplication!
+    private var strip: XCUIElement { app.otherElements["pageStrip"] }
+    private var thumbnails: XCUIElementQuery { app.buttons.matching(identifier: "pageThumbnail") }
+
+    override func setUp() {
+        continueAfterFailure = false
+        app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(strip.waitForExistence(timeout: 10))
+        app.buttons["Pages"].tap()
+        XCTAssertTrue(thumbnails.firstMatch.waitForExistence(timeout: 5))
+    }
+
+    private var count: Int { Int((strip.value as? String ?? "").split(separator: " ").last ?? "") ?? 0 }
+
+    private func waitForStrip(_ expected: String, file: StaticString = #filePath, line: UInt = #line) {
+        let matched = NSPredicate(format: "value == %@", expected)
+        let result = XCTWaiter.wait(for: [expectation(for: matched, evaluatedWith: strip)], timeout: 4)
+        XCTAssertEqual(result, .completed, "expected \(expected), strip says \(strip.value ?? "nothing")", file: file, line: line)
+    }
+
+    private func menu(onPage number: Int, choose action: String) {
+        app.buttons["Page \(number)"].press(forDuration: 1.2)
+        let button = app.buttons[action]
+        XCTAssertTrue(button.waitForExistence(timeout: 3), "context menu shows \(action)")
+        button.tap()
+    }
+
+    func testPageActionsAreUndoable() {
+        let n = count
+        app.buttons["Page 1"].tap()
+        waitForStrip("Page 1 of \(n)")
+
+        menu(onPage: 1, choose: "Duplicate")
+        waitForStrip("Page 2 of \(n + 1)")
+        add(XCTAttachment(screenshot: app.screenshot()).named("sidebar-after-duplicate"))
+
+        menu(onPage: 1, choose: "New Page Before")
+        waitForStrip("Page 1 of \(n + 2)")
+
+        menu(onPage: 1, choose: "Delete")
+        waitForStrip("Page 1 of \(n + 1)")
+
+        app.buttons["Undo"].tap()   // the deleted page comes back
+        waitForStrip("Page 1 of \(n + 2)")
+        app.buttons["Undo"].tap()   // the inserted page goes again
+        waitForStrip("Page 1 of \(n + 1)")
+        app.buttons["Undo"].tap()   // the duplicate goes again
+        waitForStrip("Page 1 of \(n)")
+    }
+
+    func testLongPressShowsNoKeyboard() {
+        app.buttons["Page 1"].press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Duplicate"].waitForExistence(timeout: 3))
+        add(XCTAttachment(screenshot: app.screenshot()).named("menu-open"))
+        XCTAssertEqual(app.keyboards.count, 0, "opening a page's menu must not bring up the keyboard")
+    }
+
+    func testTapThumbnailAndReorder() {
+        if count < 2 { app.buttons["Add Page"].tap(); waitForStrip("Page 2 of 2") }
+        let n = count
+        app.buttons["Page 1"].tap()
+        waitForStrip("Page 1 of \(n)")
+
+        // Drag page 2 above page 1: the page on screen (page 1) becomes page 2. Dragging up
+        // keeps the finger off the menu, which opens below the pressed thumbnail.
+        let first = app.buttons["Page 1"], second = app.buttons["Page 2"]
+        second.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+            .press(forDuration: 0.8, thenDragTo: first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)),
+                   withVelocity: .slow, thenHoldForDuration: 0.5)
+        waitForStrip("Page 2 of \(n)")
+
+        app.buttons["Undo"].tap()
+        waitForStrip("Page 1 of \(n)")
+
+        app.buttons["Page 2"].tap()
+        waitForStrip("Page 2 of \(n)")
+    }
+}
+
 /// Rotation keeps the current page and fits it to the new window shape.
 final class RotationUITests: XCTestCase {
     func testRotationKeepsPageAndFits() {

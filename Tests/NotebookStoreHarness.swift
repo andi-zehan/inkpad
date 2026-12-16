@@ -91,6 +91,22 @@ enum NotebookStoreHarness {
             expect(try Data(contentsOf: store.manifestURL) == manifestBytes, "saving a page does not rewrite notebook.json")
             expect(try store.loadPage(second)?.drawing.strokes.count == 3, "saved page round-trips")
             expect(try store.loadManifest().pages == [first, second], "page order round-trips")
+
+            // Thumbnails are a cache: stale once the page is saved again, gone with the page.
+            let png = Data([1, 2, 3])
+            expect(store.loadThumbnail(first) == nil, "no thumbnail before one is saved")
+            try store.saveThumbnail(first, png: png)
+            expect(store.loadThumbnail(first) == png, "a thumbnail newer than its page is used")
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-60)],
+                                                  ofItemAtPath: store.thumbnailURL(first).path)
+            expect(store.loadThumbnail(first) == nil, "a thumbnail older than its page is ignored")
+            let unsaved = UUID()
+            try store.saveThumbnail(unsaved, png: png)
+            expect(store.loadThumbnail(unsaved) == png, "a never-saved page's thumbnail is used")
+            try store.deletePage(first)
+            expect(!FileManager.default.fileExists(atPath: store.pageURL(first).path), "deleting a page removes its file")
+            expect(!FileManager.default.fileExists(atPath: store.thumbnailURL(first).path), "deleting a page removes its thumbnail")
+            try store.deletePage(UUID())
         }
 
         // Unreadable or newer files are reported, never replaced.
@@ -128,6 +144,6 @@ enum NotebookStoreHarness {
             expect(try library.loadManifest()?.notebooks == [try store.loadManifest().id], "empty library gains a notebook")
         }
 
-        print("PASS: A4 sizes, legacy migration (once, byte-for-byte), fresh notebook, per-page saving, page order, unreadable and newer files")
+        print("PASS: A4 sizes, legacy migration (once, byte-for-byte), fresh notebook, per-page saving, page order, thumbnails, unreadable and newer files")
     }
 }

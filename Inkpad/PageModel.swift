@@ -409,6 +409,12 @@ final class InkCanvasView: PKCanvasView {
     /// stroke undo and our own edits share one history.
     override var undoManager: UndoManager? { sharedUndoManager }
 
+    /// The canvas becomes first responder to warm up for the first stroke. It never takes
+    /// text, so it shows no keyboard: without this, UIKit brought up the software keyboard
+    /// whenever a context menu opened elsewhere (for example in the page sidebar).
+    private let noKeyboard = UIView(frame: .zero)
+    override var inputView: UIView? { noKeyboard }
+
     init(sharedUndoManager: UndoManager) {
         self.sharedUndoManager = sharedUndoManager
         super.init(frame: .zero)

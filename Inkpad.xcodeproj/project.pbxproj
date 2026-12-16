@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0521AEAA5446AE1CC70ABEF6 /* PageSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F887784608B23C10E08F30C /* PageSidebar.swift */; };
 		210D0C31C9373A712AA57CA2 /* PageStripUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF92C0B24F26936B73A1D9F8 /* PageStripUITests.swift */; };
 		4223813BFF7AB0CE01F39A77 /* NotebookStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CBBE0F33D09A679A37E6AEB /* NotebookStore.swift */; };
 		4663085304A392A2FC299440 /* InkpadApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 835F3013E5CA8F6365654935 /* InkpadApp.swift */; };
@@ -18,6 +19,7 @@
 		BF485E3A238F803F8C7EAE13 /* SelectionModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE8AF8AED16B8E4FD4AE1CC1 /* SelectionModels.swift */; };
 		C98F8B7E4AD22DA94E47B4AE /* ShapeStroke.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7404F14D239D3F38E3361A6 /* ShapeStroke.swift */; };
 		CB62EE97725B60AF23BDC203 /* PageStripView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C0B465BB357CE73DE7384B6 /* PageStripView.swift */; };
+		DBFB488F1CA3AE212CF07D13 /* PageThumbnails.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13A4C060B3658AAA34706402 /* PageThumbnails.swift */; };
 		ED77E4EFD949EF82FB7BA358 /* ShapeRecognizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 850E5D9182AC2339EACC8A4D /* ShapeRecognizer.swift */; };
 		ED9F10345FEA55736118D347 /* InkpadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9080C0626DF10E15E9568332 /* InkpadView.swift */; };
 		F9DB0CF35C75AE2C9819AB22 /* ToolSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A2DF78E16FFE82B36D06331 /* ToolSettings.swift */; };
@@ -34,6 +36,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		13A4C060B3658AAA34706402 /* PageThumbnails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageThumbnails.swift; sourceTree = "<group>"; };
 		2A945CA982C6E1AE638C6DFE /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		3DD4176E7D448397E87B5873 /* NotebookModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookModel.swift; sourceTree = "<group>"; };
 		5CBBE0F33D09A679A37E6AEB /* NotebookStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookStore.swift; sourceTree = "<group>"; };
@@ -41,6 +44,7 @@
 		835F3013E5CA8F6365654935 /* InkpadApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkpadApp.swift; sourceTree = "<group>"; };
 		850E5D9182AC2339EACC8A4D /* ShapeRecognizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShapeRecognizer.swift; sourceTree = "<group>"; };
 		8A2DF78E16FFE82B36D06331 /* ToolSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolSettings.swift; sourceTree = "<group>"; };
+		8F887784608B23C10E08F30C /* PageSidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageSidebar.swift; sourceTree = "<group>"; };
 		9080C0626DF10E15E9568332 /* InkpadView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkpadView.swift; sourceTree = "<group>"; };
 		92B280987DFB4E9433BFB3BB /* Inkpad.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Inkpad.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		9C0B465BB357CE73DE7384B6 /* PageStripView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageStripView.swift; sourceTree = "<group>"; };
@@ -91,7 +95,9 @@
 				3DD4176E7D448397E87B5873 /* NotebookModel.swift */,
 				5CBBE0F33D09A679A37E6AEB /* NotebookStore.swift */,
 				741B9903B7DF7A3954F8FF55 /* PageModel.swift */,
+				8F887784608B23C10E08F30C /* PageSidebar.swift */,
 				9C0B465BB357CE73DE7384B6 /* PageStripView.swift */,
+				13A4C060B3658AAA34706402 /* PageThumbnails.swift */,
 				BE8AF8AED16B8E4FD4AE1CC1 /* SelectionModels.swift */,
 				850E5D9182AC2339EACC8A4D /* ShapeRecognizer.swift */,
 				AADA8979B29DC5746DACCA54 /* ShapeSnap.swift */,
@@ -197,7 +203,9 @@
 				616CB91FDB5980ABB74F3C07 /* NotebookModel.swift in Sources */,
 				4223813BFF7AB0CE01F39A77 /* NotebookStore.swift in Sources */,
 				5FEC6CDB375B32BC91665A60 /* PageModel.swift in Sources */,
+				0521AEAA5446AE1CC70ABEF6 /* PageSidebar.swift in Sources */,
 				CB62EE97725B60AF23BDC203 /* PageStripView.swift in Sources */,
+				DBFB488F1CA3AE212CF07D13 /* PageThumbnails.swift in Sources */,
 				BF485E3A238F803F8C7EAE13 /* SelectionModels.swift in Sources */,
 				ED77E4EFD949EF82FB7BA358 /* ShapeRecognizer.swift in Sources */,
 				89C109618188DEDA619DF4B6 /* ShapeSnap.swift in Sources */,
