@@ -123,8 +123,8 @@ The rule: **the Pencil edits, fingers navigate.**
 - Pinch to zoom, drag to pan.
 
 **Palm filters** (these make one-finger navigation safe while writing)
-- Ignore finger touches while the Pencil is on the glass, and for about 0.3 s after it lifts.
-- Ignore touches with a large contact area (`majorRadius`), since those are palms.
+- Ignore finger touches while the Pencil is on the glass, and for 0.5 s after it lifts (0.3 s was at the limit in testing).
+- Ignore touches with a large contact area (`majorRadius` above 60 pt, so 63 pt and up), since those are palms. 70 pt was at the limit in testing.
 - Turn a page only after a quick enough swipe or a minimum distance.
 
 If accidental page turns still happen when testing on a real iPad, add a "Navigate with two fingers only" setting (option B). Don't build it until testing shows a need.
@@ -163,7 +163,7 @@ As built in phase 3 (`Inkpad/NotebookStore.swift`):
 1. **Zoom test (throwaway). Done: scale view chosen, sharp zoom parked; see "Chosen approach".** 2–3 page canvases in a zooming, sideways-paging container, on a real iPad. Measure ink sharpness when zoomed, stroke delay (including first stroke, see `TODO.md`) and memory. Choose plain scaling or the canvas `zoomScale` approach.
 2. **Model split. Done.** Split `InkpadModel` into the notebook level and page level. Still one page on screen. No visible change.
 3. **Notebook storage. Done.** The notebook package format, saving per page, migrating the existing drawing, fixing A4 page coordinates.
-4. **Paging and gestures. Done; to check on a real iPad:** palm filter thresholds (`StripTouchObserver.palmRadius`, `pencilGrace`), accidental page turns while writing, and undoing a stroke on another page (PencilKit's undo on a canvas that isn't live). Sideways paging, one-finger navigation with palm filters, pinch to zoom, resetting to fit on page change, swipe-and-hold "+", the shared undo history across pages. Remove "Move page" mode. Draw the grid per page.
+4. **Paging and gestures. Done; to check on a real iPad:** palm filter thresholds (`StripTouchObserver.palmRadius`, `pencilGrace`; strengthened once to 60 pt and 0.5 s), accidental page turns while writing, and undoing a stroke on another page (PencilKit's undo on a canvas that isn't live). Sideways paging, one-finger navigation with palm filters, pinch to zoom, resetting to fit on page change, swipe-and-hold "+", the shared undo history across pages. Remove "Move page" mode. Draw the grid per page.
 5. **Thumbnail sidebar.** Cached thumbnails, toolbar button, reorder, delete, duplicate, insert.
 6. **Library.** Files-style grid of folders and notebooks with first-page covers, names and renaming, creating a notebook (choose portrait or landscape), moving between folders.
 7. **PDF export.**

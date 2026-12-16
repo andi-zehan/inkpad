@@ -453,10 +453,12 @@ final class PageView: UIView {
 final class StripTouchObserver: UIGestureRecognizer, UIGestureRecognizerDelegate, NavigationGate {
     /// Finger contacts with a larger radius (points) are treated as a palm. iPads report
     /// `majorRadius` in steps of about 10.5 pt; a fingertip reads about 21 to 31, a firmly
-    /// placed finger up to about 63. 70 pt is roughly 13 mm on an 11" or 13" iPad.
-    static let palmRadius: CGFloat = 70
-    /// Navigation stays off this long after the Pencil lifts.
-    static let pencilGrace: TimeInterval = 0.3
+    /// placed finger up to about 63. At 60, a 63 pt contact already counts as a palm: 70
+    /// let palms through on a real iPad. A firmly pressed finger may then not swipe, but
+    /// pinches ignore this filter, and a normal fingertip stays well below it.
+    static let palmRadius: CGFloat = 60
+    /// Navigation stays off this long after the Pencil lifts. 0.3 s was at the limit.
+    static let pencilGrace: TimeInterval = 0.5
 
     var onPencilBegan: ((UITouch) -> Void)?
     var onPencilMoved: ((UITouch) -> Void)?
