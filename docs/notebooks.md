@@ -169,7 +169,8 @@ As built in phase 7 (`Inkpad/PDFExport.swift`):
 - PDF pages are exact A4 (595.28 × 841.89 pt, turned for landscape notebooks). Inkpad's page is 1 : 1.4144 rather than 1 : √2, so the page is scaled to fit and centered; the sliver left over is paper.
 - The grid is vector lines (0.35 pt). Photos are drawn at their full resolution. Ink is an image at 3 pixels per PDF point (216 dpi), covering only the area with ink, and rendered with light traits like thumbnails.
 - The document title is the notebook's name, and so is the suggested file name (characters file systems refuse become "-").
-- Export is a plain **save**: the PDF is made in memory, then the system Save dialog (`fileExporter`) asks where in Files to put it. Not the share sheet: it froze the app for about 6 seconds before showing (the PDF itself took 28 ms for 3 pages), and export shouldn't look like sending.
+- Export is a plain **save** for now: the PDF is made in memory, then the system Save dialog (`fileExporter`) asks where in Files to put it.
+- **Wanted: sending the PDF from the share sheet too** (Mail, Messages, AirDrop and so on), next to Save. The first version used the share sheet (`ShareLink` with a `Transferable` that wrote the file when asked) and was dropped because the app froze for about 6 seconds after the tap before the sheet appeared. **The cause is not known.** Measured in the Simulator only (iPad Pro 13-inch): the PDF itself took 28 ms for 3 pages and was written at the *end* of the wait, so the time went into the share sheet preparing before it asked for the file. Untested ideas: `ShareLink`'s lazy `Transferable` handover, the sheet looking up share extensions on first use, or the Simulator alone. To try: time it on a real iPad; make the PDF first and pass a finished file URL (`ShareLink(item: url)` or `UIActivityViewController` with the URL) to see if the lazy handover is the cost; check whether a second share in the same session is faster.
 - From the editor: the **Export PDF** button after Pages (in the "…" menu when the toolbar is compact). It uses the pages in memory, so unsaved changes are included. Off when the notebook or any of its pages couldn't be opened.
 - From the library: long-press a notebook, then **Export PDF**. Pages are loaded from disk one at a time.
 - Rendering runs on the main thread. That's fast for typical notebooks (milliseconds per page without photos); move it off the main thread if a long notebook with photos shows a pause.
@@ -189,6 +190,7 @@ As built in phase 7 (`Inkpad/PDFExport.swift`):
 - Infinite canvas.
 - More page sizes (Letter, Screen) and paper styles (lined, dotted, blank), per notebook or per page.
 - Vector ink in PDF export.
+- Sending a PDF through the share sheet, next to Save (wanted; see "As built in phase 7" for the 6-second freeze to solve first).
 - Two-fingers-only navigation setting (only if testing calls for it).
 - Lasso across pages.
 - Sharp ink when zoomed in (see "Parked: sharp ink when zoomed").
