@@ -1,12 +1,17 @@
 import PencilKit
+import PhotosUI
 import SwiftUI
 
 struct InkpadView: View {
     @ObservedObject var model: InkpadModel
+    @StateObject private var editor = EditorState()
 
     var body: some View {
         ZStack {
-            CanvasView(model: model)
+            CanvasView(model: model, awaitingPastePoint: editor.awaitingPastePoint, onTap: { point in
+                if editor.awaitingPastePoint { model.paste(at: point); editor.awaitingPastePoint = false }
+                else { model.selectPhoto(at: point) }
+            })
                 .ignoresSafeArea()
             if model.hasUnreadableDrawing {
                 Text("Saved drawing could not be opened. Editing is paused to protect it.")
@@ -20,10 +25,14 @@ struct InkpadView: View {
         .overlay(alignment: .top) {
             VStack(spacing: 8) {
                 toolbar
-                if let strip = model.openStrip {
-                    optionStrip(strip)
-                }
+                if let strip = model.openStrip { optionStrip(strip) }
+                if model.mode == .lasso && model.openStrip != .clearPage { selectionBar }
+                if editor.awaitingPastePoint && model.openStrip != .clearPage { Text("Tap where you want to paste with Apple Pencil")
+                    .font(.system(size: 13, weight: .medium))
+                    .padding(9)
+                    .background(.regularMaterial, in: Capsule()) }
             }
+                .disabled(model.hasUnreadableDrawing)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 8)
                 .padding(.top, 8)
@@ -36,6 +45,17 @@ struct InkpadView: View {
         } message: {
             Text(model.errorMessage ?? "")
         }
+        .onChange(of: editor.pickedPhoto) { _, item in
+            guard let item else { return }
+            Task {
+                guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) else {
+                    await MainActor.run { model.errorMessage = "The selected photo could not be opened."; editor.pickedPhoto = nil }
+                    return
+                }
+                await MainActor.run { model.addPhoto(image, at: nil); editor.pickedPhoto = nil }
+            }
+        }
+        .onChange(of: model.mode) { _, _ in editor.awaitingPastePoint = false }
         .preferredColorScheme(.light)
     }
 
@@ -71,6 +91,12 @@ struct InkpadView: View {
             toolButton("Eraser options", symbol: model.settings.eraserKind == .deleteLine ? "eraser.line.dashed" : "eraser", selected: model.mode == .eraser) {
                 model.tapEraser()
             }
+            toolButton("Lasso selection", symbol: "lasso", selected: model.mode == .lasso) { model.selectLasso() }
+            PhotosPicker(selection: $editor.pickedPhoto, matching: .images) {
+                Image(systemName: "photo.badge.plus").font(.system(size: 18, weight: .medium)).frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Insert photo")
             toolButton("Move page", symbol: "hand.draw", selected: model.mode == .move) {
                 model.selectMove()
             }
@@ -100,17 +126,21 @@ struct InkpadView: View {
                         .disabled(!model.canUndo)
                     Button("Redo", systemImage: "arrow.uturn.forward") { model.redo() }
                         .disabled(!model.canRedo)
+                    Button("Clear Page", systemImage: "trash", role: .destructive) { model.toggleStrip(.clearPage) }
+                        .disabled(!model.canClearPage)
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 18, weight: .medium))
                         .frame(width: 44, height: 44)
                 }
-                .accessibilityLabel("Undo and redo")
+                .accessibilityLabel("More page actions")
             } else {
                 toolButton("Undo", symbol: "arrow.uturn.backward", selected: false) { model.undo() }
                     .disabled(!model.canUndo)
                 toolButton("Redo", symbol: "arrow.uturn.forward", selected: false) { model.redo() }
                     .disabled(!model.canRedo)
+                toolButton("Clear Page", symbol: "trash", selected: model.openStrip == .clearPage) { model.toggleStrip(.clearPage) }
+                    .disabled(!model.canClearPage)
             }
         }
     }
@@ -127,7 +157,7 @@ struct InkpadView: View {
         .buttonStyle(.plain)
         .disabled(!model.settings.isWidthAvailable)
         .overlay { if !model.settings.isWidthAvailable { UnavailableSlash().allowsHitTesting(false) } }
-        .accessibilityLabel("Stroke width, \(["Fine", "Regular", "Bold"][index]), width options")
+        .accessibilityLabel("Stroke width, \(widthNames[index]), width options")
         .accessibilityValue(model.settings.isWidthAvailable ? "Available" : "Unavailable")
     }
 
@@ -183,14 +213,14 @@ struct InkpadView: View {
                         Button { model.selectWidth(index) } label: {
                             VStack(spacing: 5) {
                                 Capsule().fill(Color.primary).frame(width: 30, height: [2.5, 5, 8][index])
-                                Text(["Fine", "Regular", "Bold"][index]).font(.system(size: 11, weight: .medium))
+                                Text(widthNames[index]).font(.system(size: 11, weight: .medium))
                             }
                             .frame(width: 73, height: 52)
                             .background(selectedWidthIndex == index ? Color.blue.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 11))
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("\(["Fine", "Regular", "Bold"][index]) width")
+                        .accessibilityLabel("\(widthNames[index]) width")
                         .accessibilityAddTraits(selectedWidthIndex == index ? .isSelected : [])
                     }
                 }
@@ -213,6 +243,12 @@ struct InkpadView: View {
                             .accessibilityAddTraits(model.settings.eraserKind == kind ? .isSelected : [])
                         }
                     }
+                    Button { model.toggleStrip(.widths) } label: {
+                        Text("Eraser size: \(Int(model.settings.eraserWidth)) pt")
+                            .font(.system(size: 12, weight: .medium))
+                            .frame(minHeight: 36)
+                    }
+                    .buttonStyle(.plain)
                     Toggle("Return to \(model.writingTool.name)", isOn: Binding(
                         get: { model.returnToWritingAfterErase },
                         set: { model.setReturnToWritingAfterErase($0) }
@@ -221,6 +257,25 @@ struct InkpadView: View {
                     .toggleStyle(CheckmarkToggleStyle())
                     .accessibilityLabel("Return to \(model.writingTool.name) after one eraser stroke")
                 }
+            case .clearPage:
+                VStack(spacing: 8) {
+                    Text("Remove all ink and photos? You can undo this action.")
+                        .font(.system(size: 13))
+                        .multilineTextAlignment(.center)
+                    HStack(spacing: 8) {
+                        Button("Cancel") { model.openStrip = nil }
+                            .buttonStyle(.bordered)
+                        Button("Clear Page", role: .destructive) {
+                            model.clearPage()
+                            editor.awaitingPastePoint = false
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+                        .disabled(!model.canClearPage)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
             }
         }
         .padding(7)
@@ -229,8 +284,51 @@ struct InkpadView: View {
         .shadow(color: .black.opacity(0.09), radius: 10, y: 4)
     }
 
+    private var selectionBar: some View {
+        HStack(spacing: 8) {
+            if model.selection != nil {
+                selectionAction("Cut", "scissors") { model.cutSelection() }
+                selectionAction("Copy", "doc.on.doc") { model.copySelection() }
+                selectionAction("Duplicate", "plus.square.on.square") { model.duplicateSelection() }
+                selectionAction("Delete", "trash") { model.deleteSelection() }
+                selectionAction("Deselect", "xmark.circle") { model.clearSelection() }
+                Text("Drag to move · Drag corner to resize")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            } else {
+                Image(systemName: "lasso").foregroundStyle(.secondary)
+                Text("Draw around ink or a photo with Apple Pencil")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+            }
+            if editor.awaitingPastePoint {
+                selectionAction("Cancel", "xmark") { editor.awaitingPastePoint = false }
+            } else {
+                selectionAction("Paste", "doc.on.clipboard") { editor.awaitingPastePoint = true }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(.regularMaterial, in: Capsule())
+        .shadow(color: .black.opacity(0.08), radius: 8, y: 3)
+    }
+
+    private func selectionAction(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol).labelStyle(.titleAndIcon)
+                .font(.system(size: 12, weight: .medium))
+                .frame(minHeight: 32)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 5)
+    }
+
     private var selectedWidthIndex: Int {
-        model.mode == .eraser ? model.settings.classicWidthIndex : model.writingSelection.widthIndex
+        model.mode == .eraser ? model.settings.eraserWidthIndex : model.writingSelection.widthIndex
+    }
+
+    private var widthNames: [String] {
+        model.mode == .eraser ? ["Small", "Medium", "Large"] : ["Fine", "Regular", "Bold"]
     }
 
     private var colorAvailable: Bool { model.settings.isColorAvailable(model.writingSelection.color) }
@@ -325,25 +423,90 @@ private struct UnavailableSlash: View {
 
 private struct CanvasView: UIViewRepresentable {
     let model: InkpadModel
+    let awaitingPastePoint: Bool
+    let onTap: (CGPoint) -> Void
 
     func makeUIView(context: Context) -> CanvasContainerUIView {
         let container = CanvasContainerUIView(canvas: model.canvas)
         model.gridView = container.grid
+        container.interaction.onLasso = { [weak model] in model?.select(in: $0) }
+        container.interaction.onErase = { [weak model] in model?.eraseLines(along: $0) }
+        container.interaction.onClassicErase = { [weak model] in model?.eraseClassic(along: $0) }
+        container.interaction.onMove = { [weak model] in model?.moveSelection(by: $0) }
+        container.interaction.onResize = { [weak model] in model?.resizeSelection(to: $0) }
+        container.interaction.onTap = onTap
+        container.interaction.onPencilInteractionBegin = { [weak model] in model?.openStrip = nil }
+        container.interaction.makeSelectionPreview = { [weak model] in
+            guard let model, let selection = model.selection else { return nil }
+            return Self.selectionPreview(model: model, selection: selection)
+        }
         return container
     }
 
-    func updateUIView(_ uiView: CanvasContainerUIView, context: Context) {}
+    private static func selectionPreview(model: InkpadModel, selection: PageSelection) -> UIImage? {
+        let bounds = selection.bounds.standardized
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        let scale = min(1, 1024 / max(bounds.width, bounds.height))
+        let size = CGSize(width: max(1, bounds.width * scale), height: max(1, bounds.height * scale))
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { _ in
+            for photo in model.photos where selection.photoIDs.contains(photo.id) {
+                let frame = CGRect(x: (photo.frame.minX - bounds.minX) * scale,
+                                   y: (photo.frame.minY - bounds.minY) * scale,
+                                   width: photo.frame.width * scale, height: photo.frame.height * scale)
+                photo.image.draw(in: frame)
+            }
+            let strokes = model.canvas.drawing.strokes
+            let chosen = selection.strokeIndices.compactMap { strokes.indices.contains($0) ? strokes[$0] : nil }
+            if !chosen.isEmpty {
+                let ink = PKDrawing(strokes: chosen).image(from: bounds, scale: scale)
+                ink.draw(in: CGRect(origin: .zero, size: size))
+            }
+        }
+    }
+
+    func updateUIView(_ uiView: CanvasContainerUIView, context: Context) {
+        uiView.interaction.onTap = onTap
+        uiView.photos = model.photos
+        uiView.interaction.selectionBounds = model.selection?.bounds
+        uiView.interaction.lineWidth = model.settings.eraserWidth
+        uiView.interaction.awaitingPastePoint = awaitingPastePoint
+        if model.hasUnreadableDrawing { uiView.interaction.mode = .none }
+        else if model.mode == .lasso { uiView.interaction.mode = .lasso }
+        else if model.mode == .eraser && model.settings.eraserKind == .deleteLine { uiView.interaction.mode = .deleteLine }
+        else if model.mode == .eraser && model.usesCustomClassicEraser { uiView.interaction.mode = .classic }
+        else { uiView.interaction.mode = .none }
+    }
 }
 
 private final class CanvasContainerUIView: UIView {
     let canvas: PKCanvasView
     let grid = GridUIView()
+    let interaction = EditorInteractionView()
+    private let photoLayer = UIView()
+    var photos: [PagePhoto] = [] {
+        didSet {
+            let unchanged = oldValue.count == photos.count && zip(oldValue, photos).allSatisfy { pair in
+                pair.0.id == pair.1.id && pair.0.frame == pair.1.frame && pair.0.image === pair.1.image
+            }
+            if !unchanged { updatePhotos() }
+        }
+    }
+    private var photoViews: [UUID: UIImageView] = [:]
 
     init(canvas: PKCanvasView) {
         self.canvas = canvas
         super.init(frame: .zero)
-        addSubview(canvas)
+        backgroundColor = UIColor(red: 0.992, green: 0.986, blue: 0.968, alpha: 1)
+        photoLayer.isUserInteractionEnabled = false
         addSubview(grid)
+        addSubview(photoLayer)
+        addSubview(canvas)
+        addSubview(interaction)
+        grid.onOffsetChanged = { [weak self] offset in
+            self?.interaction.pageOffset = offset
+            self?.updatePhotoFrames()
+        }
         grid.pageOffset = canvas.contentOffset
     }
 
@@ -351,15 +514,49 @@ private final class CanvasContainerUIView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        canvas.frame = bounds
-        grid.frame = bounds
+        if canvas.frame != bounds { canvas.frame = bounds }
+        if grid.frame != bounds { grid.frame = bounds }
+        if photoLayer.frame != bounds { photoLayer.frame = bounds }
+        if interaction.frame != bounds { interaction.frame = bounds }
         grid.pageOffset = canvas.contentOffset
+        updatePhotoFrames()
+    }
+
+    private func updatePhotos() {
+        let ids = Set(photos.map(\.id))
+        for (id, view) in photoViews where !ids.contains(id) { view.removeFromSuperview(); photoViews[id] = nil }
+        for photo in photos {
+            let view: UIImageView
+            if let existing = photoViews[photo.id] { view = existing }
+            else {
+                view = UIImageView()
+                view.contentMode = .scaleToFill
+                view.clipsToBounds = true
+                photoLayer.addSubview(view)
+                photoViews[photo.id] = view
+            }
+            if view.image !== photo.image { view.image = photo.image }
+        }
+        let ordered = photos.compactMap { photoViews[$0.id] }
+        if photoLayer.subviews != ordered {
+            for view in ordered { photoLayer.bringSubviewToFront(view) }
+        }
+        updatePhotoFrames()
+    }
+
+    private func updatePhotoFrames() {
+        let offset = grid.pageOffset
+        for photo in photos {
+            let frame = photo.frame.offsetBy(dx: -offset.x, dy: -offset.y)
+            if photoViews[photo.id]?.frame != frame { photoViews[photo.id]?.frame = frame }
+        }
     }
 }
 
 final class GridUIView: UIView {
+    var onOffsetChanged: ((CGPoint) -> Void)?
     var pageOffset: CGPoint = .zero {
-        didSet { if pageOffset != oldValue { setNeedsDisplay() } }
+        didSet { if pageOffset != oldValue { setNeedsDisplay(); onOffsetChanged?(pageOffset) } }
     }
 
     override init(frame: CGRect) {
@@ -394,4 +591,9 @@ final class GridUIView: UIView {
         }
         context.strokePath()
     }
+}
+
+@MainActor private final class EditorState: ObservableObject {
+    @Published var pickedPhoto: PhotosPickerItem?
+    @Published var awaitingPastePoint = false
 }

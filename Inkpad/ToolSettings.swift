@@ -28,8 +28,8 @@ enum WritingTool: String, CaseIterable, Identifiable {
 
     var widths: [CGFloat] {
         switch self {
-        case .ballpen: [1, 2, 3.5]
-        case .fountainPen: [2, 4, 7]
+        case .ballpen: [1.3, 2, 3.5]
+        case .fountainPen: [2.5, 4, 7]
         case .marker: [12, 20, 32]
         }
     }
@@ -51,7 +51,7 @@ enum EraserKind: String, CaseIterable, Identifiable {
 }
 
 enum CanvasMode: Equatable {
-    case writing(WritingTool), eraser, move
+    case writing(WritingTool), eraser, move, lasso
 }
 
 struct ToolSettings {
@@ -60,17 +60,22 @@ struct ToolSettings {
         var widthIndex: Int
     }
 
-    private var ballpen = WritingSelection(color: .black, widthIndex: 1)
-    private var fountainPen = WritingSelection(color: .black, widthIndex: 1)
+    private var ballpen = WritingSelection(color: .black, widthIndex: 0)
+    private var fountainPen = WritingSelection(color: .black, widthIndex: 0)
     private var marker = WritingSelection(color: .yellow, widthIndex: 1)
 
     private(set) var activeMode: CanvasMode = .writing(.ballpen)
     private(set) var lastWritingTool: WritingTool = .ballpen
+    private var modeBeforeEraser: CanvasMode?
     var returnToWritingAfterErase = true
 
     var eraserKind: EraserKind = .deleteLine
     var classicWidthIndex = 1
-    let classicWidths: [CGFloat] = [17, 32, 55]
+    var deleteLineWidthIndex = 1
+    let deleteLineWidths: [CGFloat] = [24, 44, 88]
+    var eraserWidthIndex: Int { eraserKind == .classic ? classicWidthIndex : deleteLineWidthIndex }
+    var eraserWidth: CGFloat { eraserKind == .classic ? classicWidths[classicWidthIndex] : deleteLineWidths[deleteLineWidthIndex] }
+    let classicWidths: [CGFloat] = [32, 55, 110]
 
     func isColorAvailable(_ color: InkColor) -> Bool {
         guard case .writing(let tool) = activeMode else { return false }
@@ -80,22 +85,45 @@ struct ToolSettings {
     var isWidthAvailable: Bool {
         switch activeMode {
         case .writing: true
-        case .eraser: eraserKind == .classic
-        case .move: false
+        case .eraser: true
+        case .move, .lasso: false
         }
     }
 
     mutating func activateWriting(_ tool: WritingTool) {
         lastWritingTool = tool
         activeMode = .writing(tool)
+        modeBeforeEraser = nil
     }
 
-    mutating func activateEraser() { activeMode = .eraser }
-    mutating func activateMove() { activeMode = .move }
+    mutating func activateEraser() {
+        if activeMode != .eraser { modeBeforeEraser = activeMode }
+        activeMode = .eraser
+    }
+
+    mutating func activateMove() {
+        activeMode = .move
+        modeBeforeEraser = nil
+    }
+
+    mutating func activateLasso() {
+        activeMode = .lasso
+        modeBeforeEraser = nil
+    }
+
+    mutating func togglePencilEraser() {
+        if activeMode == .eraser {
+            activeMode = modeBeforeEraser ?? .writing(lastWritingTool)
+            modeBeforeEraser = nil
+        } else {
+            activateEraser()
+        }
+    }
 
     mutating func didEndUsingTool() {
         if activeMode == .eraser && returnToWritingAfterErase {
             activeMode = .writing(lastWritingTool)
+            modeBeforeEraser = nil
         }
     }
 
@@ -123,6 +151,11 @@ struct ToolSettings {
         case .fountainPen: fountainPen.widthIndex = index
         case .marker: marker.widthIndex = index
         }
+    }
+
+    mutating func selectDeleteLineWidth(_ index: Int) {
+        guard deleteLineWidths.indices.contains(index) else { return }
+        deleteLineWidthIndex = index
     }
 
     mutating func selectClassicWidth(_ index: Int) {

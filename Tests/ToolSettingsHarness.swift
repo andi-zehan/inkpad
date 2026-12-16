@@ -16,9 +16,18 @@ enum ToolSettingsHarness {
         expect(settings.activeMode == .writing(.ballpen), "default mode should be ballpen")
         expect(settings.lastWritingTool == .ballpen, "default writing tool should be ballpen")
         expect(settings.selection(for: .ballpen).color == .black, "default ballpen color should be black")
-        expect(settings.selection(for: .ballpen).widthIndex == 1, "default ballpen width should be regular")
+        expect(settings.selection(for: .ballpen).widthIndex == 0, "default ballpen width should be fine")
+        expect(WritingTool.ballpen.widths[0] == 1.3, "fine ballpen width should be 1.3")
+        expect(WritingTool.fountainPen.widths[0] == 2.5, "fine fountain pen width should be 2.5")
+        expect(settings.selection(for: .fountainPen).widthIndex == 0 && WritingTool.fountainPen.widths[settings.selection(for: .fountainPen).widthIndex] == 2.5, "default fountain pen should use fine width")
         expect(settings.returnToWritingAfterErase, "return to writing should default on")
         expect(settings.eraserKind == .deleteLine, "default eraser should be Delete Line")
+        expect(settings.deleteLineWidths == [24, 44, 88], "Delete Line widths should be 24, 44, and 88")
+        expect(settings.classicWidths == [32, 55, 110], "Classic widths should be 32, 55, and 110")
+        expect(settings.deleteLineWidthIndex == 1 && settings.eraserWidth == 44, "Delete Line should default to its medium width")
+        settings.eraserKind = .classic
+        expect(settings.classicWidthIndex == 1 && settings.eraserWidth == 55, "Classic should default to its medium width")
+        settings.eraserKind = .deleteLine
 
         expect(WritingTool.ballpen.colors == [.black, .blue, .green, .red], "ballpen palette order")
         expect(WritingTool.fountainPen.colors == [.black, .blue, .green, .red], "fountain pen palette order")
@@ -35,10 +44,23 @@ enum ToolSettingsHarness {
         }
 
         settings.activateEraser()
-        expect(!settings.isWidthAvailable, "width should be unavailable for Delete Line eraser")
+        expect(settings.isWidthAvailable, "width should be available for Delete Line eraser")
         for color in InkColor.allCases {
             expect(!settings.isColorAvailable(color), "color should be unavailable for Delete Line eraser")
         }
+        settings.eraserKind = .classic
+        settings.selectDeleteLineWidth(2)
+        settings.selectClassicWidth(0)
+        expect(settings.eraserWidthIndex == 0 && settings.eraserWidth == settings.classicWidths[0], "Classic width selection should be independent")
+        settings.eraserKind = .deleteLine
+        expect(settings.eraserWidthIndex == 2 && settings.eraserWidth == 88, "Delete Line width selection should be independent")
+        settings.selectDeleteLineWidth(0)
+        settings.eraserKind = .classic
+        expect(settings.eraserWidthIndex == 0, "switching eraser kinds should preserve Classic width")
+        settings.eraserKind = .deleteLine
+        expect(settings.eraserWidthIndex == 0, "switching eraser kinds should preserve Delete Line width")
+        settings.selectDeleteLineWidth(-1)
+        expect(settings.deleteLineWidthIndex == 0, "invalid Delete Line width should be ignored")
         settings.eraserKind = .classic
         expect(settings.isWidthAvailable, "width should be available for Classic eraser")
         for color in InkColor.allCases {
@@ -84,7 +106,8 @@ enum ToolSettingsHarness {
         }
         expect(settings.classicWidths.count == 3, "Classic eraser should provide three widths")
         let eraserRange = PKEraserTool.EraserType.fixedWidthBitmap.validWidthRange
-        expect(settings.classicWidths.allSatisfy { eraserRange.contains($0) }, "Classic eraser widths should fit PencilKit validWidthRange \(eraserRange)")
+        expect(settings.classicWidths.prefix(2).allSatisfy { eraserRange.contains($0) }, "default Classic widths should fit PencilKit validWidthRange \(eraserRange)")
+        expect(settings.classicWidths[2] == 110, "custom largest Classic width should remain 110 even though it exceeds PencilKit's native range")
 
         settings.selectClassicWidth(2)
         settings.selectClassicWidth(-1)
@@ -99,6 +122,45 @@ enum ToolSettingsHarness {
         expect(settings.activeMode == .writing(.marker), "one erase should return to the last writing tool when enabled")
         expect(settings.lastWritingTool == .marker, "auto-return should preserve the active writing tool")
         expect(settings.selection(for: .marker).color == markerSelection.color && settings.selection(for: .marker).widthIndex == markerSelection.widthIndex, "auto-return should restore the exact marker selection")
+
+        // Apple Pencil toggles should return to the exact mode that was active
+        // before erasing, including Move, while preserving all tool options.
+        settings.selectColor(.blue, for: .ballpen)
+        settings.selectWidth(2, for: .ballpen)
+        settings.selectClassicWidth(2)
+        settings.returnToWritingAfterErase = true
+        settings.activateWriting(.ballpen)
+        settings.togglePencilEraser()
+        expect(settings.activeMode == .eraser, "Pencil toggle from writing should enter eraser mode")
+        settings.togglePencilEraser()
+        expect(settings.activeMode == .writing(.ballpen), "Pencil toggle should restore the previous writing tool")
+        expect(settings.selection(for: .ballpen).color == .blue && settings.selection(for: .ballpen).widthIndex == 2, "Pencil toggle should preserve writing options")
+        expect(settings.classicWidthIndex == 2, "Pencil toggle should preserve Classic eraser width")
+
+        settings.activateMove()
+        settings.togglePencilEraser()
+        expect(settings.activeMode == .eraser, "Pencil toggle from Move should enter eraser mode")
+        settings.togglePencilEraser()
+        expect(settings.activeMode == .move, "Pencil toggle should restore Move mode")
+
+        settings.activateLasso()
+        expect(!settings.isWidthAvailable, "width should be unavailable in Lasso mode")
+        settings.togglePencilEraser()
+        settings.togglePencilEraser()
+        expect(settings.activeMode == .lasso, "Pencil toggle should restore Lasso mode")
+        settings.activateLasso()
+        settings.activateEraser()
+        settings.didEndUsingTool()
+        expect(settings.activeMode == .writing(.ballpen), "Delete Line completion after Lasso should return to last writing tool")
+
+        settings.activateWriting(.fountainPen)
+        settings.returnToWritingAfterErase = false
+        settings.togglePencilEraser()
+        settings.didEndUsingTool()
+        expect(settings.activeMode == .eraser, "manual Pencil erasing should stay active when auto-return is off")
+        settings.togglePencilEraser()
+        expect(settings.activeMode == .writing(.fountainPen), "manual Pencil toggle should return to the previous writing tool")
+        expect(settings.selection(for: .fountainPen).color == .green && settings.selection(for: .fountainPen).widthIndex == 0, "manual Pencil toggle should preserve the writing selection")
 
         settings.returnToWritingAfterErase = false
         settings.activateEraser()

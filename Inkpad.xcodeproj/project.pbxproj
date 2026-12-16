@@ -8,19 +8,23 @@
 
 /* Begin PBXBuildFile section */
 		4663085304A392A2FC299440 /* InkpadApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 835F3013E5CA8F6365654935 /* InkpadApp.swift */; };
+		5299A0BFF0C7BB24009E0552 /* EditorInteractionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA29C2CC842F1B59B3E5E804 /* EditorInteractionView.swift */; };
 		5D9FEEEB1ABE350997B43936 /* DrawingStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1B8662DA319DCE44E8115F4 /* DrawingStore.swift */; };
 		94AFF7A5287730E83BC48115 /* InkpadModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6EEB9ADA5CC27A969BD3088 /* InkpadModel.swift */; };
-		B47E8F52A2674F30AFCA19E5 /* ToolSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B1458D57E241E3A69F4C03 /* ToolSettings.swift */; };
+		BF485E3A238F803F8C7EAE13 /* SelectionModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE8AF8AED16B8E4FD4AE1CC1 /* SelectionModels.swift */; };
 		ED9F10345FEA55736118D347 /* InkpadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9080C0626DF10E15E9568332 /* InkpadView.swift */; };
+		F9DB0CF35C75AE2C9819AB22 /* ToolSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A2DF78E16FFE82B36D06331 /* ToolSettings.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		2A945CA982C6E1AE638C6DFE /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		835F3013E5CA8F6365654935 /* InkpadApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkpadApp.swift; sourceTree = "<group>"; };
+		8A2DF78E16FFE82B36D06331 /* ToolSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolSettings.swift; sourceTree = "<group>"; };
 		9080C0626DF10E15E9568332 /* InkpadView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkpadView.swift; sourceTree = "<group>"; };
-		92B280987DFB4E9433BFB3BB /* Inkpad.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Inkpad.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		92B280987DFB4E9433BFB3BB /* Inkpad.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Inkpad.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BE8AF8AED16B8E4FD4AE1CC1 /* SelectionModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectionModels.swift; sourceTree = "<group>"; };
+		CA29C2CC842F1B59B3E5E804 /* EditorInteractionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorInteractionView.swift; sourceTree = "<group>"; };
 		D6EEB9ADA5CC27A969BD3088 /* InkpadModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkpadModel.swift; sourceTree = "<group>"; };
-		C3B1458D57E241E3A69F4C03 /* ToolSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolSettings.swift; sourceTree = "<group>"; };
 		E1B8662DA319DCE44E8115F4 /* DrawingStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DrawingStore.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -45,11 +49,13 @@
 			isa = PBXGroup;
 			children = (
 				E1B8662DA319DCE44E8115F4 /* DrawingStore.swift */,
+				CA29C2CC842F1B59B3E5E804 /* EditorInteractionView.swift */,
 				2A945CA982C6E1AE638C6DFE /* Info.plist */,
 				835F3013E5CA8F6365654935 /* InkpadApp.swift */,
 				D6EEB9ADA5CC27A969BD3088 /* InkpadModel.swift */,
-				C3B1458D57E241E3A69F4C03 /* ToolSettings.swift */,
 				9080C0626DF10E15E9568332 /* InkpadView.swift */,
+				BE8AF8AED16B8E4FD4AE1CC1 /* SelectionModels.swift */,
+				8A2DF78E16FFE82B36D06331 /* ToolSettings.swift */,
 			);
 			path = Inkpad;
 			sourceTree = "<group>";
@@ -82,6 +88,11 @@
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 2720;
+				TargetAttributes = {
+					AD59BC702868E643D2F1036D = {
+						DevelopmentTeam = HEV8EL3A56;
+					};
+				};
 			};
 			buildConfigurationList = 8B5635FA1C973EBCA04CBC4E /* Build configuration list for PBXProject "Inkpad" */;
 			developmentRegion = en;
@@ -108,10 +119,12 @@
 			buildActionMask = 2147483647;
 			files = (
 				5D9FEEEB1ABE350997B43936 /* DrawingStore.swift in Sources */,
+				5299A0BFF0C7BB24009E0552 /* EditorInteractionView.swift in Sources */,
 				4663085304A392A2FC299440 /* InkpadApp.swift in Sources */,
 				94AFF7A5287730E83BC48115 /* InkpadModel.swift in Sources */,
-				B47E8F52A2674F30AFCA19E5 /* ToolSettings.swift in Sources */,
 				ED9F10345FEA55736118D347 /* InkpadView.swift in Sources */,
+				BF485E3A238F803F8C7EAE13 /* SelectionModels.swift in Sources */,
+				F9DB0CF35C75AE2C9819AB22 /* ToolSettings.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -123,7 +136,6 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				DEVELOPMENT_TEAM = HEV8EL3A56;
 				INFOPLIST_FILE = Inkpad/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -170,6 +182,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = HEV8EL3A56;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
@@ -206,7 +219,6 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				DEVELOPMENT_TEAM = HEV8EL3A56;
 				INFOPLIST_FILE = Inkpad/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -253,6 +265,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = HEV8EL3A56;
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
