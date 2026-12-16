@@ -85,6 +85,11 @@ private struct NotebookEditorView: View {
                 await MainActor.run { notebook.addPhoto(image); editor.pickedPhoto = nil }
             }
         }
+        .fileExporter(isPresented: Binding(get: { editor.exportedPDF != nil }, set: { if !$0 { editor.exportedPDF = nil } }),
+                      document: editor.exportedPDF, contentType: .pdf,
+                      defaultFilename: editor.exportedPDF?.name) { result in
+            if case .failure(let error) = result { notebook.errorMessage = "The PDF could not be saved. \(error.localizedDescription)" }
+        }
         .onChange(of: notebook.mode) { _, _ in editor.awaitingPastePoint = false }
         .preferredColorScheme(.light)
     }
@@ -114,15 +119,8 @@ private struct NotebookEditorView: View {
             editor.showsSidebar.toggle()
         }
         if !compact {
-            ShareLink(item: pdf, preview: SharePreview(notebook.name)) {
-                Image(systemName: "square.and.arrow.up")
-                    .font(.system(size: 18, weight: .medium))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!notebook.canExport)
-            .accessibilityLabel("Export PDF")
+            toolButton("Export PDF", symbol: "arrow.up.doc", selected: false) { exportPDF() }
+                .disabled(!notebook.canExport)
             divider
         }
 
@@ -175,10 +173,8 @@ private struct NotebookEditorView: View {
                 Button("Clear Page", systemImage: "trash", role: .destructive) { notebook.toggleStrip(.clearPage) }
                     .disabled(!page.canClear)
                 Divider()
-                ShareLink(item: pdf, preview: SharePreview(notebook.name)) {
-                    Label("Export PDF", systemImage: "square.and.arrow.up")
-                }
-                .disabled(!notebook.canExport)
+                Button("Export PDF", systemImage: "arrow.up.doc") { exportPDF() }
+                    .disabled(!notebook.canExport)
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 18, weight: .medium))
@@ -195,9 +191,11 @@ private struct NotebookEditorView: View {
         }
     }
 
-    /// The notebook as a PDF, made from the pages in memory once the share sheet asks for it.
-    private var pdf: NotebookPDF {
-        NotebookPDF(name: notebook.name) { [notebook] in try notebook.exportPDF() }
+    /// Makes the PDF, then asks where to save it.
+    private func exportPDF() {
+        notebook.openStrip = nil
+        do { editor.exportedPDF = try notebook.exportPDF() }
+        catch { notebook.errorMessage = error.localizedDescription }
     }
 
     private func widthButton(index: Int) -> some View {
@@ -573,4 +571,6 @@ private struct PageStrip: UIViewRepresentable {
     @Published var pickedPhoto: PhotosPickerItem?
     @Published var awaitingPastePoint = false
     @Published var showsSidebar = false
+    /// A finished PDF waiting for the Save dialog.
+    @Published var exportedPDF: PDFFile?
 }

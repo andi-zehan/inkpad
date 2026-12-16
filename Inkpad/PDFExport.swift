@@ -36,32 +36,26 @@ enum PDFExport {
                                y: (paper.height - pageSize.height * scale) / 2))
     }
 
-    /// A file name for the notebook: its name without characters file systems refuse.
+    /// A file name for the notebook, without extension: its name without characters file
+    /// systems refuse.
     static func fileName(for name: String) -> String {
         let cleaned = name.components(separatedBy: CharacterSet(charactersIn: "/\\:?%*|\"<>").union(.controlCharacters))
             .joined(separator: "-")
             .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
-        return (cleaned.isEmpty ? "Notebook" : String(cleaned.prefix(120))) + ".pdf"
+        return cleaned.isEmpty ? "Notebook" : String(cleaned.prefix(120))
     }
 
-    /// Writes the PDF to a fresh temporary folder and returns its URL. Pages are loaded one
-    /// at a time through `page`, so a long notebook never has every page in memory.
+    /// Makes the PDF in memory. Pages are loaded one at a time through `page`, so a long
+    /// notebook never has every page in memory.
     @MainActor
-    static func write(name: String, pageSize: CGSize, pageCount: Int,
-                      page: (Int) throws -> (drawing: PKDrawing, photos: [PagePhoto])) throws -> URL {
-        let exports = FileManager.default.temporaryDirectory.appendingPathComponent("PDF Export", isDirectory: true)
-        // Only the latest export is kept: earlier ones have been shared or abandoned.
-        try? FileManager.default.removeItem(at: exports)
-        let folder = exports.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let url = folder.appendingPathComponent(fileName(for: name))
-
+    static func make(name: String, pageSize: CGSize, pageCount: Int,
+                     page: (Int) throws -> (drawing: PKDrawing, photos: [PagePhoto])) throws -> PDFFile {
         let paper = paperSize(for: pageSize)
         let format = UIGraphicsPDFRendererFormat()
         format.documentInfo = [kCGPDFContextTitle as String: name, kCGPDFContextCreator as String: "Inkpad"]
         let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: paper), format: format)
         var failure: Error?
-        try renderer.writePDF(to: url) { context in
+        let data = renderer.pdfData { context in
             for index in 0..<pageCount {
                 do {
                     try autoreleasepool {
@@ -75,11 +69,8 @@ enum PDFExport {
                 }
             }
         }
-        if let failure {
-            try? FileManager.default.removeItem(at: folder)
-            throw failure
-        }
-        return url
+        if let failure { throw failure }
+        return PDFFile(name: fileName(for: name), data: data)
     }
 
     @MainActor
@@ -104,24 +95,34 @@ enum PDFExport {
 
 extension NotebookModel {
     /// The notebook as a PDF, from the pages in memory, so unsaved changes are included.
-    func exportPDF() throws -> URL {
+    func exportPDF() throws -> PDFFile {
         guard canExport else { throw PDFExport.ExportError.unreadablePage }
         let pages = pages
-        return try PDFExport.write(name: name, pageSize: currentPage.size, pageCount: pages.count) { index in
+        return try PDFExport.make(name: name, pageSize: currentPage.size, pageCount: pages.count) { index in
             (pages[index].drawing, pages[index].photos)
         }
     }
 }
 
-/// A PDF made only when the share sheet asks for it, so showing the Share button is free.
-struct NotebookPDF: Transferable {
-    let name: String
-    let make: @MainActor @Sendable () throws -> URL
+/// A finished PDF, for the system's Save to Files dialog (`fileExporter`).
+struct PDFFile: FileDocument {
+    static let readableContentTypes: [UTType] = [.pdf]
 
-    static var transferRepresentation: some TransferRepresentation {
-        FileRepresentation(exportedContentType: .pdf) { pdf in
-            SentTransferredFile(try await pdf.make())
-        }
-        .suggestedFileName { PDFExport.fileName(for: $0.name) }
+    /// The suggested file name, without extension.
+    let name: String
+    let data: Data
+
+    init(name: String, data: Data) {
+        self.name = name
+        self.data = data
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        guard let data = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
+        self.init(name: configuration.file.filename ?? "Notebook", data: data)
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
     }
 }

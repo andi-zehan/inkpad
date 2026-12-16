@@ -168,11 +168,11 @@ As built in phase 7 (`Inkpad/PDFExport.swift`):
 
 - PDF pages are exact A4 (595.28 × 841.89 pt, turned for landscape notebooks). Inkpad's page is 1 : 1.4144 rather than 1 : √2, so the page is scaled to fit and centered; the sliver left over is paper.
 - The grid is vector lines (0.35 pt). Photos are drawn at their full resolution. Ink is an image at 3 pixels per PDF point (216 dpi), covering only the area with ink, and rendered with light traits like thumbnails.
-- The document title is the notebook's name, and so is the file name (characters file systems refuse become "-").
-- Export goes through the share sheet (`ShareLink` with a `Transferable` that writes the file when asked), so Save to Files, Print, Markup, Mail and so on all work. Only the latest export is kept, in `tmp/PDF Export/`.
+- The document title is the notebook's name, and so is the suggested file name (characters file systems refuse become "-").
+- Export is a plain **save**: the PDF is made in memory, then the system Save dialog (`fileExporter`) asks where in Files to put it. Not the share sheet: it froze the app for about 6 seconds before showing (the PDF itself took 28 ms for 3 pages), and export shouldn't look like sending.
 - From the editor: the **Export PDF** button after Pages (in the "…" menu when the toolbar is compact). It uses the pages in memory, so unsaved changes are included. Off when the notebook or any of its pages couldn't be opened.
 - From the library: long-press a notebook, then **Export PDF**. Pages are loaded from disk one at a time.
-- Rendering runs on the main thread. Fine for typical notebooks; a very long one would hold up the share sheet for a moment. Move it off the main thread if that shows up.
+- Rendering runs on the main thread. That's fast for typical notebooks (milliseconds per page without photos); move it off the main thread if a long notebook with photos shows a pause.
 
 ## Phases
 

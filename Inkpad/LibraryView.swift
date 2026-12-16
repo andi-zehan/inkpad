@@ -34,6 +34,8 @@ private struct FolderView: View {
     @State private var nameText = ""
     @State private var moving: LibraryItem?
     @State private var deleting: LibraryItem?
+    /// A finished PDF waiting for the Save dialog.
+    @State private var exportedPDF: PDFFile?
 
     private enum NamePrompt {
         case newFolder
@@ -86,6 +88,10 @@ private struct FolderView: View {
             }
         }
         .sheet(item: $moving) { item in MoveSheet(library: library, item: item) }
+        .fileExporter(isPresented: Binding(get: { exportedPDF != nil }, set: { if !$0 { exportedPDF = nil } }),
+                      document: exportedPDF, contentType: .pdf, defaultFilename: exportedPDF?.name) { result in
+            if case .failure(let error) = result { library.errorMessage = "The PDF could not be saved. \(error.localizedDescription)" }
+        }
         .alert(namePromptTitle, isPresented: Binding(get: { namePrompt != nil }, set: { if !$0 { namePrompt = nil } })) {
             TextField("Name", text: $nameText)
             Button("Cancel", role: .cancel) {}
@@ -155,9 +161,9 @@ private struct FolderView: View {
             .disabled(item.isUnreadableNotebook(in: library))
             Button("Move", systemImage: "folder") { moving = item }
             if case .notebook(let id) = item, let name = library.summaries[id]?.name {
-                ShareLink(item: NotebookPDF(name: name) { [library] in try library.exportPDF(id) },
-                          preview: SharePreview(name)) {
-                    Label("Export PDF", systemImage: "square.and.arrow.up")
+                Button("Export PDF", systemImage: "arrow.up.doc") {
+                    do { exportedPDF = try library.exportPDF(id) }
+                    catch { library.errorMessage = "“\(name)” could not be exported. \(error.localizedDescription)" }
                 }
             }
             Divider()

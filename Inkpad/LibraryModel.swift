@@ -92,10 +92,10 @@ final class LibraryModel: ObservableObject {
     }
 
     /// A closed notebook as a PDF, loading its pages from disk one at a time.
-    func exportPDF(_ id: UUID) throws -> URL {
+    func exportPDF(_ id: UUID) throws -> PDFFile {
         let notebook = store.notebookStore(id)
         let manifest = try notebook.loadManifest()
-        return try PDFExport.write(name: manifest.name, pageSize: manifest.pageSize, pageCount: manifest.pages.count) { index in
+        return try PDFExport.make(name: manifest.name, pageSize: manifest.pageSize, pageCount: manifest.pages.count) { index in
             let saved = try notebook.loadPage(manifest.pages[index])
             return (saved?.drawing ?? PKDrawing(), saved?.photos ?? [])
         }
