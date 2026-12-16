@@ -35,7 +35,7 @@ An infinite canvas was considered and **parked**. It's harder to build (an area 
 | Names | Notebooks and folders have names. Defaults are "Untitled" or the date for notebooks and "New Folder" for folders. Rename by long-press, then Rename. |
 | Input | **The Pencil edits, fingers navigate.** "Move page" mode is removed. |
 | Paper | The existing grid only, drawn inside each page and scaling with zoom. Other paper styles later. |
-| Appearance | Always light, library included. PencilKit turns dark ink white in dark mode and keeps what it rendered, so switching appearance left blocks of white ink on pages. Canvases and every image rendered from a drawing are light too. |
+| Appearance | Always light, library included. In dark mode PencilKit shows ink with its lightness flipped and its hue kept (black shows as white, white as black, mid-tones barely change; the stored colour is unchanged). That suits dark paper, but Inkpad's paper is always light. When the library followed dark mode, tiles drawn while the app switched back to a page kept white ink and looked erased. A darker ink colour wouldn't help: every colour is converted. Canvases and every image rendered from a drawing are light too. |
 | Undo/redo | Toolbar arrows only. No finger-tap gestures. |
 | Undo history | One shared history for the whole notebook. Undoing a change on another page scrolls to that page. |
 | Export | PDF, one A4 page per notebook page. |
@@ -182,3 +182,4 @@ As built in phase 3 (`Inkpad/NotebookStore.swift`):
 - Two-fingers-only navigation setting (only if testing calls for it).
 - Lasso across pages.
 - Sharp ink when zoomed in (see "Parked: sharp ink when zoomed").
+- Dark theme. It needs dark paper too, so PencilKit's ink conversion becomes correct, and the whole app must switch at once (see "Appearance" under Decisions).
