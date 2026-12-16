@@ -9,17 +9,17 @@ protocol PageModelHost: AnyObject {
     func pageDidEdit(_ page: PageModel)
     func pageDidBeginUsingTool(_ page: PageModel)
     func pageDidEndUsingTool(_ page: PageModel)
-    func pageWillBeginScrolling(_ page: PageModel)
     /// Point size for a snapped shape with the current tool, or nil when it can't snap.
     func shapeSnapPointSize(for page: PageModel) -> CGFloat?
 }
 
 /// How the notebook's current tool applies to one page's canvas.
 struct CanvasToolConfiguration {
-    /// The PencilKit tool, or nil to keep the current one (lasso and move draw nothing).
+    /// The PencilKit tool, or nil to keep the current one (the lasso draws nothing).
     var tool: PKTool?
+    /// False when our own overlay handles the Pencil (lasso, delete-line and custom
+    /// classic eraser); the canvas then ignores touches entirely.
     var drawingEnabled: Bool
-    var scrollsWithPencil: Bool
 }
 
 enum PageEditError: LocalizedError {
@@ -49,21 +49,23 @@ final class PageModel: NSObject, ObservableObject, Identifiable, PKCanvasViewDel
     @Published private(set) var hasUnreadableDrawing = false
 
     let canvas: InkCanvasView
+    let size: CGSize
     weak var host: PageModelHost?
-    weak var gridView: GridUIView?
+    /// The part of the page on screen, in page coordinates. Kept up to date by the page strip.
+    var visibleRect: CGRect
     private var suppressDrawingChange = false
 
     var drawing: PKDrawing { canvas.drawing }
     var canClear: Bool { !hasUnreadableDrawing && (hasInk || !photos.isEmpty) }
-    private var pageSize: CGSize { canvas.contentSize }
 
     init(id: UUID = UUID(), size: CGSize, undoManager: UndoManager) {
         self.id = id
+        self.size = size
+        visibleRect = CGRect(origin: .zero, size: size)
         canvas = InkCanvasView(sharedUndoManager: undoManager)
         super.init()
         let fingerBlocker = FingerTouchBlocker(target: nil, action: nil)
-        fingerBlocker.drawingRecognizer = canvas.drawingGestureRecognizer
-        fingerBlocker.panRecognizer = canvas.panGestureRecognizer
+        fingerBlocker.canvas = canvas
         canvas.addGestureRecognizer(fingerBlocker)
         let shapeHold = ShapeHoldGestureRecognizer(target: nil, action: nil)
         shapeHold.isActive = { [weak self] in self?.canSnapShape ?? false }
@@ -71,12 +73,15 @@ final class PageModel: NSObject, ObservableObject, Identifiable, PKCanvasViewDel
         canvas.addGestureRecognizer(shapeHold)
         canvas.drawingPolicy = .pencilOnly
         canvas.drawingGestureRecognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
-        canvas.panGestureRecognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
-        canvas.panGestureRecognizer.minimumNumberOfTouches = 1
         canvas.backgroundColor = .clear
         canvas.isOpaque = false
-        canvas.alwaysBounceVertical = false
-        canvas.alwaysBounceHorizontal = false
+        // The canvas never scrolls or zooms itself: the page strip moves and scales the
+        // whole page, and the canvas always covers the page at 1:1.
+        canvas.isScrollEnabled = false
+        canvas.showsVerticalScrollIndicator = false
+        canvas.showsHorizontalScrollIndicator = false
+        canvas.contentInsetAdjustmentBehavior = .never
+        canvas.frame = CGRect(origin: .zero, size: size)
         canvas.contentSize = size
         canvas.minimumZoomScale = 1
         canvas.maximumZoomScale = 1
@@ -102,14 +107,9 @@ final class PageModel: NSObject, ObservableObject, Identifiable, PKCanvasViewDel
     }
 
     func apply(_ configuration: CanvasToolConfiguration) {
-        let moving = configuration.scrollsWithPencil
-        if !moving {
-            canvas.setContentOffset(canvas.contentOffset, animated: false)
-        }
         canvas.drawingGestureRecognizer.isEnabled = configuration.drawingEnabled
-        canvas.isScrollEnabled = moving
-        canvas.alwaysBounceVertical = moving
-        canvas.alwaysBounceHorizontal = moving
+        // Off, PencilKit's own Pencil taps and long presses can't fire under our overlay.
+        canvas.isUserInteractionEnabled = configuration.drawingEnabled && !hasUnreadableDrawing
         if let tool = configuration.tool { canvas.tool = tool }
     }
 
@@ -134,14 +134,6 @@ final class PageModel: NSObject, ObservableObject, Identifiable, PKCanvasViewDel
         // selection's stroke indices may no longer match.
         if let count = selectionStrokeCount, count != canvas.drawing.strokes.count { clearSelection() }
         host?.pageDidEdit(self)
-    }
-
-    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
-        host?.pageWillBeginScrolling(self)
-    }
-
-    func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        gridView?.pageOffset = scrollView.contentOffset
     }
 
     // MARK: Editing
@@ -239,7 +231,7 @@ final class PageModel: NSObject, ObservableObject, Identifiable, PKCanvasViewDel
 
     func resizeSelection(to rect: CGRect) {
         guard let chosen = selection, rect.width > 0, rect.height > 0 else { return }
-        let page = CGRect(origin: .zero, size: pageSize)
+        let page = CGRect(origin: .zero, size: size)
         var rect = rect
         rect.size.width = min(rect.width, page.width)
         rect.size.height = min(rect.height, page.height)
@@ -321,8 +313,8 @@ final class PageModel: NSObject, ObservableObject, Identifiable, PKCanvasViewDel
 
     private func insert(_ payload: SelectionPayload, at point: CGPoint) throws {
         guard let drawing = try? PKDrawing(data: payload.drawing) else { throw PageEditError.clipboardUnreadable }
-        let x = max(0, min(point.x, pageSize.width - payload.bounds.width))
-        let y = max(0, min(point.y, pageSize.height - payload.bounds.height))
+        let x = max(0, min(point.x, size.width - payload.bounds.width))
+        let y = max(0, min(point.y, size.height - payload.bounds.height))
         let transform = CGAffineTransform(translationX: x - payload.bounds.minX, y: y - payload.bounds.minY)
         let existing = canvas.drawing.strokes
         let inserted = SelectionStrokeIdentity.refreshed(drawing.transformed(using: transform).strokes,
@@ -335,7 +327,7 @@ final class PageModel: NSObject, ObservableObject, Identifiable, PKCanvasViewDel
         selection = PageSelection(strokeIndices: Array(existing.count..<(existing.count + inserted.count)), photoIDs: newPhotos.map(\.id), bounds: payload.bounds.offsetBy(dx: x - payload.bounds.minX, dy: y - payload.bounds.minY))
     }
 
-    /// Adds a photo, centred in the visible part of the page unless a point is given, and selects it.
+    /// Adds a photo, centered in the visible part of the page unless a point is given, and selects it.
     func addPhoto(_ image: UIImage, at point: CGPoint? = nil) {
         let pixelWidth = CGFloat(image.cgImage?.width ?? Int(image.size.width * image.scale))
         let pixelHeight = CGFloat(image.cgImage?.height ?? Int(image.size.height * image.scale))
@@ -351,10 +343,10 @@ final class PageModel: NSObject, ObservableObject, Identifiable, PKCanvasViewDel
         let maxSide: CGFloat = 600
         let ratio = min(1, maxSide / max(normalizedSize.width, normalizedSize.height, 1))
         let size = CGSize(width: normalizedSize.width * ratio, height: normalizedSize.height * ratio)
-        let visible = canvas.bounds.size
+        let visible = visibleRect.isEmpty ? CGRect(origin: .zero, size: self.size) : visibleRect
         let fit = min(1, visible.width * 0.7 / max(size.width, 1), visible.height * 0.7 / max(size.height, 1))
         let fitted = CGSize(width: size.width * fit, height: size.height * fit)
-        let origin = point ?? CGPoint(x: canvas.contentOffset.x + (visible.width - fitted.width) / 2, y: canvas.contentOffset.y + (visible.height - fitted.height) / 2)
+        let origin = point ?? CGPoint(x: visible.midX - fitted.width / 2, y: visible.midY - fitted.height / 2)
         let photo = PagePhoto(id: UUID(), image: normalized, frame: CGRect(origin: origin, size: fitted), imageData: normalized.pngData())
         replacePage(PageSnapshot(drawing: canvas.drawing, photos: photos + [photo]))
         selection = PageSelection(strokeIndices: [], photoIDs: [photo.id], bounds: photo.frame)
@@ -472,9 +464,10 @@ final class InkCanvasView: PKCanvasView {
     }
 }
 
+/// Swallows finger touches on the canvas so PencilKit's own finger gestures (edit menus and
+/// the like) never fire. Fingers still navigate: it never blocks recognizers outside the canvas.
 private final class FingerTouchBlocker: UIGestureRecognizer {
-    weak var drawingRecognizer: UIGestureRecognizer?
-    weak var panRecognizer: UIGestureRecognizer?
+    weak var canvas: PKCanvasView?
 
     override init(target: Any?, action: Selector?) {
         super.init(target: target, action: action)
@@ -488,9 +481,8 @@ private final class FingerTouchBlocker: UIGestureRecognizer {
     }
 
     override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool {
-        if preventedGestureRecognizer === drawingRecognizer || preventedGestureRecognizer === panRecognizer {
-            return false
-        }
+        guard let canvas, let view = preventedGestureRecognizer.view, view.isDescendant(of: canvas),
+              preventedGestureRecognizer !== canvas.drawingGestureRecognizer else { return false }
         return super.canPrevent(preventedGestureRecognizer)
     }
 }

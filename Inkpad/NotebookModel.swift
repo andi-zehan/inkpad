@@ -127,12 +127,6 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
         openStrip = nil
     }
 
-    func selectMove() {
-        settings.activateMove()
-        setTool()
-        openStrip = nil
-    }
-
     func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
         togglePencilEraser()
     }
@@ -200,8 +194,7 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
     }
 
     private var toolConfiguration: CanvasToolConfiguration {
-        let moving = mode == .move
-        let drawing = !moving && mode != .lasso && !(mode == .eraser && (settings.eraserKind == .deleteLine || usesCustomClassicEraser))
+        let drawing = mode != .lasso && !(mode == .eraser && (settings.eraserKind == .deleteLine || usesCustomClassicEraser))
         var tool: PKTool?
         switch mode {
         case .writing(let writing):
@@ -211,10 +204,10 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
             tool = settings.eraserKind == .deleteLine || usesCustomClassicEraser
                 ? PKEraserTool(.vector)
                 : PKEraserTool(.fixedWidthBitmap, width: settings.classicWidths[settings.classicWidthIndex])
-        case .move, .lasso:
+        case .lasso:
             tool = nil
         }
-        return CanvasToolConfiguration(tool: tool, drawingEnabled: drawing, scrollsWithPencil: moving)
+        return CanvasToolConfiguration(tool: tool, drawingEnabled: drawing)
     }
 
     /// After one eraser stroke, optionally return to the last writing tool.
@@ -222,6 +215,38 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
         let prior = mode
         settings.didEndUsingTool()
         if mode != prior { setTool() }
+    }
+
+    // MARK: Pages
+
+    /// The page strip settled on another page (a swipe, or after adding a page).
+    func showPage(_ index: Int) {
+        guard pages.indices.contains(index), index != currentPageIndex else { return }
+        currentPage.clearSelection()
+        openStrip = nil
+        currentPageIndex = index
+    }
+
+    /// Appends an empty page and shows it. The page gets a file on its first save.
+    func addPage() {
+        guard let store, var manifest = try? store.loadManifest() else { return }
+        let page = PageModel(size: manifest.pageSize, undoManager: undoManager)
+        manifest.pages.append(page.id)
+        do {
+            try store.saveManifest(manifest)
+        } catch {
+            errorMessage = "The new page could not be saved. Keep Inkpad open and try again."
+            return
+        }
+        attach(page)
+        page.activate()
+        pages.append(page)
+        showPage(pages.count - 1)
+    }
+
+    /// Called by the page strip when fingers start to navigate.
+    func didBeginNavigating() {
+        if openStrip != nil { openStrip = nil }
     }
 
     // MARK: Page actions that touch notebook state
@@ -299,10 +324,6 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
     func pageDidEndUsingTool(_ page: PageModel) {
         guard mode == .eraser else { return }
         didEndUsingTool()
-    }
-
-    func pageWillBeginScrolling(_ page: PageModel) {
-        openStrip = nil
     }
 
     func shapeSnapPointSize(for page: PageModel) -> CGFloat? {

@@ -68,10 +68,10 @@ enum ToolSettingsHarness {
         for color in InkColor.allCases {
             expect(!settings.isColorAvailable(color), "color should be unavailable for Classic eraser")
         }
-        settings.activateMove()
-        expect(!settings.isWidthAvailable, "width should be unavailable in Move mode")
+        settings.activateLasso()
+        expect(!settings.isWidthAvailable, "width should be unavailable in Lasso mode")
         for color in InkColor.allCases {
-            expect(!settings.isColorAvailable(color), "color should be unavailable in Move mode")
+            expect(!settings.isColorAvailable(color), "color should be unavailable in Lasso mode")
         }
         settings.eraserKind = .deleteLine
         settings.activateWriting(.ballpen)
@@ -126,7 +126,7 @@ enum ToolSettingsHarness {
         expect(settings.selection(for: .marker).color == markerSelection.color && settings.selection(for: .marker).widthIndex == markerSelection.widthIndex, "auto-return should restore the exact marker selection")
 
         // Apple Pencil toggles should return to the exact mode that was active
-        // before erasing, including Move, while preserving all tool options.
+        // before erasing, including Lasso, while preserving all tool options.
         settings.selectColor(.blue, for: .ballpen)
         settings.selectWidth(2, for: .ballpen)
         settings.selectClassicWidth(2)
@@ -138,12 +138,6 @@ enum ToolSettingsHarness {
         expect(settings.activeMode == .writing(.ballpen), "Pencil toggle should restore the previous writing tool")
         expect(settings.selection(for: .ballpen).color == .blue && settings.selection(for: .ballpen).widthIndex == 2, "Pencil toggle should preserve writing options")
         expect(settings.classicWidthIndex == 2, "Pencil toggle should preserve Classic eraser width")
-
-        settings.activateMove()
-        settings.togglePencilEraser()
-        expect(settings.activeMode == .eraser, "Pencil toggle from Move should enter eraser mode")
-        settings.togglePencilEraser()
-        expect(settings.activeMode == .move, "Pencil toggle should restore Move mode")
 
         settings.activateLasso()
         expect(!settings.isWidthAvailable, "width should be unavailable in Lasso mode")
@@ -169,9 +163,9 @@ enum ToolSettingsHarness {
         settings.didEndUsingTool()
         expect(settings.activeMode == .eraser, "auto-return off should stay erasing")
 
-        settings.activateMove()
+        settings.activateLasso()
         settings.didEndUsingTool()
-        expect(settings.activeMode == .move, "tool end should not change Move mode")
+        expect(settings.activeMode == .lasso, "tool end should not change Lasso mode")
         settings.activateWriting(.fountainPen)
         let fountainSelection = settings.selection(for: .fountainPen)
         settings.didEndUsingTool()

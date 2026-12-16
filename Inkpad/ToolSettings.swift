@@ -64,7 +64,7 @@ enum EraserKind: String, CaseIterable, Identifiable {
 }
 
 enum CanvasMode: Equatable {
-    case writing(WritingTool), eraser, move, lasso
+    case writing(WritingTool), eraser, lasso
 }
 
 struct ToolSettings {
@@ -99,7 +99,7 @@ struct ToolSettings {
         switch activeMode {
         case .writing: true
         case .eraser: true
-        case .move, .lasso: false
+        case .lasso: false
         }
     }
 
@@ -112,11 +112,6 @@ struct ToolSettings {
     mutating func activateEraser() {
         if activeMode != .eraser { modeBeforeEraser = activeMode }
         activeMode = .eraser
-    }
-
-    mutating func activateMove() {
-        activeMode = .move
-        modeBeforeEraser = nil
     }
 
     mutating func activateLasso() {

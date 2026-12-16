@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		210D0C31C9373A712AA57CA2 /* PageStripUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF92C0B24F26936B73A1D9F8 /* PageStripUITests.swift */; };
 		4223813BFF7AB0CE01F39A77 /* NotebookStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CBBE0F33D09A679A37E6AEB /* NotebookStore.swift */; };
 		4663085304A392A2FC299440 /* InkpadApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 835F3013E5CA8F6365654935 /* InkpadApp.swift */; };
 		5299A0BFF0C7BB24009E0552 /* EditorInteractionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA29C2CC842F1B59B3E5E804 /* EditorInteractionView.swift */; };
@@ -16,10 +17,21 @@
 		89C109618188DEDA619DF4B6 /* ShapeSnap.swift in Sources */ = {isa = PBXBuildFile; fileRef = AADA8979B29DC5746DACCA54 /* ShapeSnap.swift */; };
 		BF485E3A238F803F8C7EAE13 /* SelectionModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE8AF8AED16B8E4FD4AE1CC1 /* SelectionModels.swift */; };
 		C98F8B7E4AD22DA94E47B4AE /* ShapeStroke.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7404F14D239D3F38E3361A6 /* ShapeStroke.swift */; };
+		CB62EE97725B60AF23BDC203 /* PageStripView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C0B465BB357CE73DE7384B6 /* PageStripView.swift */; };
 		ED77E4EFD949EF82FB7BA358 /* ShapeRecognizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 850E5D9182AC2339EACC8A4D /* ShapeRecognizer.swift */; };
 		ED9F10345FEA55736118D347 /* InkpadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9080C0626DF10E15E9568332 /* InkpadView.swift */; };
 		F9DB0CF35C75AE2C9819AB22 /* ToolSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A2DF78E16FFE82B36D06331 /* ToolSettings.swift */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		453FC3AE79D174544D526043 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F02A9A291681BD4FBA9E9AF4 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AD59BC702868E643D2F1036D;
+			remoteInfo = Inkpad;
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		2A945CA982C6E1AE638C6DFE /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -31,10 +43,13 @@
 		8A2DF78E16FFE82B36D06331 /* ToolSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolSettings.swift; sourceTree = "<group>"; };
 		9080C0626DF10E15E9568332 /* InkpadView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkpadView.swift; sourceTree = "<group>"; };
 		92B280987DFB4E9433BFB3BB /* Inkpad.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Inkpad.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		9C0B465BB357CE73DE7384B6 /* PageStripView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageStripView.swift; sourceTree = "<group>"; };
+		9D59E02D1492779692EAACBE /* InkpadUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = InkpadUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A7404F14D239D3F38E3361A6 /* ShapeStroke.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShapeStroke.swift; sourceTree = "<group>"; };
 		AADA8979B29DC5746DACCA54 /* ShapeSnap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShapeSnap.swift; sourceTree = "<group>"; };
 		BE8AF8AED16B8E4FD4AE1CC1 /* SelectionModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectionModels.swift; sourceTree = "<group>"; };
 		CA29C2CC842F1B59B3E5E804 /* EditorInteractionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorInteractionView.swift; sourceTree = "<group>"; };
+		CF92C0B24F26936B73A1D9F8 /* PageStripUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageStripUITests.swift; sourceTree = "<group>"; };
 		E1B8662DA319DCE44E8115F4 /* DrawingStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DrawingStore.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -43,14 +58,24 @@
 			isa = PBXGroup;
 			children = (
 				94670B42987320F51AF9E212 /* Inkpad */,
+				7E61FCE91DC9CD58A215B174 /* UITests */,
 				930418A5EBD99F9CC6A80C0A /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		7E61FCE91DC9CD58A215B174 /* UITests */ = {
+			isa = PBXGroup;
+			children = (
+				CF92C0B24F26936B73A1D9F8 /* PageStripUITests.swift */,
+			);
+			path = UITests;
 			sourceTree = "<group>";
 		};
 		930418A5EBD99F9CC6A80C0A /* Products */ = {
 			isa = PBXGroup;
 			children = (
 				92B280987DFB4E9433BFB3BB /* Inkpad.app */,
+				9D59E02D1492779692EAACBE /* InkpadUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -66,6 +91,7 @@
 				3DD4176E7D448397E87B5873 /* NotebookModel.swift */,
 				5CBBE0F33D09A679A37E6AEB /* NotebookStore.swift */,
 				741B9903B7DF7A3954F8FF55 /* PageModel.swift */,
+				9C0B465BB357CE73DE7384B6 /* PageStripView.swift */,
 				BE8AF8AED16B8E4FD4AE1CC1 /* SelectionModels.swift */,
 				850E5D9182AC2339EACC8A4D /* ShapeRecognizer.swift */,
 				AADA8979B29DC5746DACCA54 /* ShapeSnap.swift */,
@@ -95,6 +121,24 @@
 			productReference = 92B280987DFB4E9433BFB3BB /* Inkpad.app */;
 			productType = "com.apple.product-type.application";
 		};
+		B3E9832466F5A64E1C5EB6BC /* InkpadUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 2234D13913F3C0C2082F75EA /* Build configuration list for PBXNativeTarget "InkpadUITests" */;
+			buildPhases = (
+				10782635E65577218FC29829 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				C533501C7990B165C83A66D2 /* PBXTargetDependency */,
+			);
+			name = InkpadUITests;
+			packageProductDependencies = (
+			);
+			productName = InkpadUITests;
+			productReference = 9D59E02D1492779692EAACBE /* InkpadUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -106,6 +150,10 @@
 				TargetAttributes = {
 					AD59BC702868E643D2F1036D = {
 						DevelopmentTeam = HEV8EL3A56;
+					};
+					B3E9832466F5A64E1C5EB6BC = {
+						DevelopmentTeam = HEV8EL3A56;
+						TestTargetID = AD59BC702868E643D2F1036D;
 					};
 				};
 			};
@@ -124,11 +172,20 @@
 			projectRoot = "";
 			targets = (
 				AD59BC702868E643D2F1036D /* Inkpad */,
+				B3E9832466F5A64E1C5EB6BC /* InkpadUITests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXSourcesBuildPhase section */
+		10782635E65577218FC29829 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				210D0C31C9373A712AA57CA2 /* PageStripUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		97341D57CC73498DDCE917ED /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -140,6 +197,7 @@
 				616CB91FDB5980ABB74F3C07 /* NotebookModel.swift in Sources */,
 				4223813BFF7AB0CE01F39A77 /* NotebookStore.swift in Sources */,
 				5FEC6CDB375B32BC91665A60 /* PageModel.swift in Sources */,
+				CB62EE97725B60AF23BDC203 /* PageStripView.swift in Sources */,
 				BF485E3A238F803F8C7EAE13 /* SelectionModels.swift in Sources */,
 				ED77E4EFD949EF82FB7BA358 /* ShapeRecognizer.swift in Sources */,
 				89C109618188DEDA619DF4B6 /* ShapeSnap.swift in Sources */,
@@ -149,6 +207,14 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		C533501C7990B165C83A66D2 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = AD59BC702868E643D2F1036D /* Inkpad */;
+			targetProxy = 453FC3AE79D174544D526043 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		2886D5207B91CE11D8A19469 /* Debug */ = {
@@ -166,6 +232,40 @@
 				TARGETED_DEVICE_FAMILY = 2;
 			};
 			name = Debug;
+		};
+		3780AC714852EC7ED77811E7 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = net.zehan.InkpadUITests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 2;
+				TEST_TARGET_NAME = Inkpad;
+			};
+			name = Debug;
+		};
+		472D4F95D40C1295A59DAEBD /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = net.zehan.InkpadUITests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 2;
+				TEST_TARGET_NAME = Inkpad;
+			};
+			name = Release;
 		};
 		9E791C8AB4802EFD87F66710 /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -313,6 +413,15 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		2234D13913F3C0C2082F75EA /* Build configuration list for PBXNativeTarget "InkpadUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3780AC714852EC7ED77811E7 /* Debug */,
+				472D4F95D40C1295A59DAEBD /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 		8B5635FA1C973EBCA04CBC4E /* Build configuration list for PBXProject "Inkpad" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (

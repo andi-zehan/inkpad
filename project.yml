@@ -22,13 +22,30 @@ targets:
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
           UISceneConfigurations: {}
-        UIRequiresFullScreen: true
+        # Pages fit any window shape: all orientations, Split View and Stage Manager.
         UISupportedInterfaceOrientations~ipad:
           - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
     sources:
       - Inkpad
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: net.zehan.Inkpad
         TARGETED_DEVICE_FAMILY: "2"
-    scheme: {}
+    scheme:
+      testTargets:
+        - InkpadUITests
+  InkpadUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - UITests
+    dependencies:
+      - target: Inkpad
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: net.zehan.InkpadUITests
+        TARGETED_DEVICE_FAMILY: "2"
+        GENERATE_INFOPLIST_FILE: YES

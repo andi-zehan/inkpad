@@ -18,7 +18,7 @@ private struct NotebookEditorView: View {
 
     var body: some View {
         ZStack {
-            CanvasView(notebook: notebook, page: page, awaitingPastePoint: editor.awaitingPastePoint, onTap: { point in
+            PageStrip(notebook: notebook, page: page, awaitingPastePoint: editor.awaitingPastePoint, onTap: { point in
                 if editor.awaitingPastePoint { notebook.paste(at: point, on: page); editor.awaitingPastePoint = false }
                 else { page.selectPhoto(at: point) }
             })
@@ -108,9 +108,6 @@ private struct NotebookEditorView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Insert photo")
-            toolButton("Move page", symbol: "hand.draw", selected: notebook.mode == .move) {
-                notebook.selectMove()
-            }
 
             if !compact { divider }
 
@@ -460,27 +457,30 @@ private struct UnavailableSlash: View {
     }
 }
 
-private struct CanvasView: UIViewRepresentable {
+/// The page strip, wired to the notebook. Editing callbacks always act on the current page.
+private struct PageStrip: UIViewRepresentable {
     let notebook: NotebookModel
     let page: PageModel
     let awaitingPastePoint: Bool
     let onTap: (CGPoint) -> Void
 
-    func makeUIView(context: Context) -> CanvasContainerUIView {
-        let container = CanvasContainerUIView(canvas: page.canvas)
-        page.gridView = container.grid
-        container.interaction.onLasso = { [weak page] in page?.select(in: $0) }
-        container.interaction.onErase = { [weak notebook, weak page] in if let page { notebook?.eraseLines(along: $0, on: page) } }
-        container.interaction.onClassicErase = { [weak notebook, weak page] in if let page { notebook?.eraseClassic(along: $0, on: page) } }
-        container.interaction.onMove = { [weak page] in page?.moveSelection(by: $0) }
-        container.interaction.onResize = { [weak page] in page?.resizeSelection(to: $0) }
-        container.interaction.onTap = onTap
-        container.interaction.onPencilInteractionBegin = { [weak notebook] in notebook?.openStrip = nil }
-        container.interaction.makeSelectionPreview = { [weak page] in
-            guard let page, let selection = page.selection else { return nil }
+    func makeUIView(context: Context) -> PageStripView {
+        let strip = PageStripView()
+        strip.onCurrentPageChange = { [weak notebook] in notebook?.showPage($0) }
+        strip.onAddPage = { [weak notebook] in notebook?.addPage() }
+        strip.onNavigationBegan = { [weak notebook] in notebook?.didBeginNavigating() }
+        let overlay = strip.overlay
+        overlay.onLasso = { [weak notebook] in notebook?.currentPage.select(in: $0) }
+        overlay.onErase = { [weak notebook] in if let notebook { notebook.eraseLines(along: $0, on: notebook.currentPage) } }
+        overlay.onClassicErase = { [weak notebook] in if let notebook { notebook.eraseClassic(along: $0, on: notebook.currentPage) } }
+        overlay.onMove = { [weak notebook] in notebook?.currentPage.moveSelection(by: $0) }
+        overlay.onResize = { [weak notebook] in notebook?.currentPage.resizeSelection(to: $0) }
+        overlay.onPencilInteractionBegin = { [weak notebook] in notebook?.openStrip = nil }
+        overlay.makeSelectionPreview = { [weak notebook] in
+            guard let page = notebook?.currentPage, let selection = page.selection else { return nil }
             return Self.selectionPreview(page: page, selection: selection)
         }
-        return container
+        return strip
     }
 
     private static func selectionPreview(page: PageModel, selection: PageSelection) -> UIImage? {
@@ -505,131 +505,18 @@ private struct CanvasView: UIViewRepresentable {
         }
     }
 
-    func updateUIView(_ uiView: CanvasContainerUIView, context: Context) {
-        uiView.interaction.onTap = onTap
-        uiView.photos = page.photos
-        uiView.interaction.selectionBounds = page.selection?.bounds
-        uiView.interaction.lineWidth = notebook.settings.eraserWidth
-        uiView.interaction.awaitingPastePoint = awaitingPastePoint
-        if page.hasUnreadableDrawing { uiView.interaction.mode = .none }
-        else if notebook.mode == .lasso { uiView.interaction.mode = .lasso }
-        else if notebook.mode == .eraser && notebook.settings.eraserKind == .deleteLine { uiView.interaction.mode = .deleteLine }
-        else if notebook.mode == .eraser && notebook.usesCustomClassicEraser { uiView.interaction.mode = .classic }
-        else { uiView.interaction.mode = .none }
-    }
-}
-
-private final class CanvasContainerUIView: UIView {
-    let canvas: PKCanvasView
-    let grid = GridUIView()
-    let interaction = EditorInteractionView()
-    private let photoLayer = UIView()
-    var photos: [PagePhoto] = [] {
-        didSet {
-            let unchanged = oldValue.count == photos.count && zip(oldValue, photos).allSatisfy { pair in
-                pair.0.id == pair.1.id && pair.0.frame == pair.1.frame && pair.0.image === pair.1.image
-            }
-            if !unchanged { updatePhotos() }
-        }
-    }
-    private var photoViews: [UUID: UIImageView] = [:]
-
-    init(canvas: PKCanvasView) {
-        self.canvas = canvas
-        super.init(frame: .zero)
-        backgroundColor = UIColor(red: 0.992, green: 0.986, blue: 0.968, alpha: 1)
-        photoLayer.isUserInteractionEnabled = false
-        addSubview(grid)
-        addSubview(photoLayer)
-        addSubview(canvas)
-        addSubview(interaction)
-        grid.onOffsetChanged = { [weak self] offset in
-            self?.interaction.pageOffset = offset
-            self?.updatePhotoFrames()
-        }
-        grid.pageOffset = canvas.contentOffset
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        if canvas.frame != bounds { canvas.frame = bounds }
-        if grid.frame != bounds { grid.frame = bounds }
-        if photoLayer.frame != bounds { photoLayer.frame = bounds }
-        if interaction.frame != bounds { interaction.frame = bounds }
-        grid.pageOffset = canvas.contentOffset
-        updatePhotoFrames()
-    }
-
-    private func updatePhotos() {
-        let ids = Set(photos.map(\.id))
-        for (id, view) in photoViews where !ids.contains(id) { view.removeFromSuperview(); photoViews[id] = nil }
-        for photo in photos {
-            let view: UIImageView
-            if let existing = photoViews[photo.id] { view = existing }
-            else {
-                view = UIImageView()
-                view.contentMode = .scaleToFill
-                view.clipsToBounds = true
-                photoLayer.addSubview(view)
-                photoViews[photo.id] = view
-            }
-            if view.image !== photo.image { view.image = photo.image }
-        }
-        let ordered = photos.compactMap { photoViews[$0.id] }
-        if photoLayer.subviews != ordered {
-            for view in ordered { photoLayer.bringSubviewToFront(view) }
-        }
-        updatePhotoFrames()
-    }
-
-    private func updatePhotoFrames() {
-        let offset = grid.pageOffset
-        for photo in photos {
-            let frame = photo.frame.offsetBy(dx: -offset.x, dy: -offset.y)
-            if photoViews[photo.id]?.frame != frame { photoViews[photo.id]?.frame = frame }
-        }
-    }
-}
-
-final class GridUIView: UIView {
-    var onOffsetChanged: ((CGPoint) -> Void)?
-    var pageOffset: CGPoint = .zero {
-        didSet { if pageOffset != oldValue { setNeedsDisplay(); onOffsetChanged?(pageOffset) } }
-    }
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .clear
-        isOpaque = false
-        isUserInteractionEnabled = false
-        contentMode = .redraw
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func draw(_ rect: CGRect) {
-        guard let context = UIGraphicsGetCurrentContext() else { return }
-        let pixel = 1 / contentScaleFactor
-        let spacing: CGFloat = 28
-        context.setStrokeColor(UIColor(red: 0.55, green: 0.64, blue: 0.72, alpha: 0.28).cgColor)
-        context.setLineWidth(pixel)
-        var x = -pageOffset.x.truncatingRemainder(dividingBy: spacing)
-        while x <= bounds.width {
-            let aligned = (x / pixel).rounded() * pixel + pixel / 2
-            context.move(to: CGPoint(x: aligned, y: 0))
-            context.addLine(to: CGPoint(x: aligned, y: bounds.height))
-            x += spacing
-        }
-        var y = -pageOffset.y.truncatingRemainder(dividingBy: spacing)
-        while y <= bounds.height {
-            let aligned = (y / pixel).rounded() * pixel + pixel / 2
-            context.move(to: CGPoint(x: 0, y: aligned))
-            context.addLine(to: CGPoint(x: bounds.width, y: aligned))
-            y += spacing
-        }
-        context.strokePath()
+    func updateUIView(_ strip: PageStripView, context: Context) {
+        strip.update(pages: notebook.pages, current: notebook.currentPageIndex)
+        let overlay = strip.overlay
+        overlay.onTap = onTap
+        overlay.selectionBounds = page.selection?.bounds
+        overlay.lineWidth = notebook.settings.eraserWidth
+        overlay.awaitingPastePoint = awaitingPastePoint
+        if page.hasUnreadableDrawing { overlay.mode = .none }
+        else if notebook.mode == .lasso { overlay.mode = .lasso }
+        else if notebook.mode == .eraser && notebook.settings.eraserKind == .deleteLine { overlay.mode = .deleteLine }
+        else if notebook.mode == .eraser && notebook.usesCustomClassicEraser { overlay.mode = .classic }
+        else { overlay.mode = .none }
     }
 }
 

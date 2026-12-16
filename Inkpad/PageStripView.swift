@@ -1,0 +1,592 @@
+import Combine
+import PencilKit
+import UIKit
+
+/// The notebook on screen: pages side by side, swiped sideways one at a time, each zoomable
+/// from "fit page" to 4×.
+///
+/// Zoom lives only here (see docs/notebooks.md, "Keep zoom behind one boundary"). Each page
+/// sits in its own zooming scroll view (`PageSlotView`) inside a sideways paging scroll view
+/// (`PagerScrollView`). Pages and canvases keep their unzoomed size; the scroll views scale
+/// them. Page-level code works in page coordinates and never reads the zoom.
+///
+/// Input: the Pencil edits, fingers navigate. Every scroll view takes finger touches only,
+/// and navigation is ignored while the Pencil is down (plus a short grace period) or while
+/// a palm-sized contact is on the glass.
+@MainActor
+final class PageStripView: UIView, UIScrollViewDelegate {
+    enum Layout {
+        /// Space between pages while swiping.
+        static let gap: CGFloat = 24
+        static let margin: CGFloat = 16
+        /// Room for the floating toolbar above the page at fit, below the safe area.
+        static let toolbarReserve: CGFloat = 74
+        static let maxZoomOverFit: CGFloat = 4
+        /// How far past the last page a swipe must pull to create a page.
+        static let addPageOverscroll: CGFloat = 110
+    }
+
+    var onCurrentPageChange: ((Int) -> Void)?
+    var onAddPage: (() -> Void)?
+    var onNavigationBegan: (() -> Void)?
+
+    let overlay = EditorInteractionView()
+    private let pager = PagerScrollView()
+    private let touches = StripTouchObserver()
+    private let addIndicator = AddPageIndicator()
+    private var slots: [PageSlotView] = []
+    private(set) var currentIndex = 0
+    private var laidOutSize = CGSize.zero
+    private var laidOutTopReserve: CGFloat = -1
+    /// Set while scrolling to a page in code, so the pages passed on the way aren't reported.
+    private var scrollingToPage = false
+    private var addArmed = false {
+        didSet {
+            guard addArmed != oldValue else { return }
+            addIndicator.isArmed = addArmed
+            if addArmed { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+        }
+    }
+
+    var currentPage: PageModel? { slots.indices.contains(currentIndex) ? slots[currentIndex].page : nil }
+    private var slotStride: CGFloat { bounds.width + Layout.gap }
+    private var topReserve: CGFloat { (window?.safeAreaInsets.top ?? safeAreaInsets.top) + Layout.toolbarReserve }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = UIColor(red: 0.90, green: 0.90, blue: 0.88, alpha: 1)
+        pager.delegate = self
+        pager.navigationGate = touches
+        addSubview(pager)
+        pager.addSubview(addIndicator)
+        addSubview(overlay)
+
+        touches.onPencilBegan = { [weak self] touch in self?.overlay.pencilBegan(touch) }
+        touches.onPencilMoved = { [weak self] touch in self?.overlay.pencilMoved(touch) }
+        touches.onPencilEnded = { [weak self] touch in self?.overlay.pencilEnded(touch) }
+        touches.onPencilCancelled = { [weak self] in self?.overlay.pencilCancelled() }
+        addGestureRecognizer(touches)
+
+        isAccessibilityElement = true
+        accessibilityIdentifier = "pageStrip"
+        accessibilityLabel = "Notebook page"
+        accessibilityTraits = .adjustable
+    }
+
+    // VoiceOver: swipe up or down to turn pages.
+    override func accessibilityIncrement() { turnPage(by: 1) }
+    override func accessibilityDecrement() { turnPage(by: -1) }
+
+    private func turnPage(by delta: Int) {
+        let index = currentIndex + delta
+        guard slots.indices.contains(index) else { return }
+        show(page: index, animated: false)
+        onCurrentPageChange?(index)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    // MARK: Pages
+
+    /// Shows these pages, keeping the page views (and their zoom) of pages already shown.
+    /// Scrolls to `current` if it isn't the page on screen (a new page, or undo elsewhere).
+    func update(pages: [PageModel], current: Int) {
+        if pages.map(\.id) != slots.map(\.page.id) {
+            let existing = Dictionary(uniqueKeysWithValues: slots.map { ($0.page.id, $0) })
+            for slot in slots where !pages.contains(where: { $0.id == slot.page.id }) {
+                slot.pageView.setLive(false)
+                slot.removeFromSuperview()
+            }
+            slots = pages.map { page in
+                if let slot = existing[page.id] { return slot }
+                let slot = PageSlotView(pageView: PageView(page: page))
+                slot.navigationGate = touches
+                slot.delegate = self
+                pager.addSubview(slot)
+                return slot
+            }
+            currentIndex = min(currentIndex, slots.count - 1)
+            layoutPages()
+        }
+        guard slots.indices.contains(current), current != currentIndex else { return }
+        show(page: current, animated: window != nil)
+    }
+
+    private func show(page index: Int, animated: Bool) {
+        currentIndex = index
+        resetZoom(except: nil)
+        refreshLivePages()
+        let target = CGPoint(x: CGFloat(index) * slotStride, y: 0)
+        if animated && pager.contentOffset != target {
+            scrollingToPage = true
+            pager.setContentOffset(target, animated: true)
+        } else {
+            pager.contentOffset = target
+        }
+        pageDidChange()
+    }
+
+    /// The visible page and one on each side get a live canvas; others show paper only.
+    private func refreshLivePages() {
+        for (index, slot) in slots.enumerated() {
+            slot.pageView.setLive(abs(index - currentIndex) <= 1)
+        }
+    }
+
+    private func resetZoom(except keep: Int?) {
+        for (index, slot) in slots.enumerated() where index != keep { slot.fitPage() }
+    }
+
+    private func pageDidChange() {
+        accessibilityValue = "Page \(currentIndex + 1) of \(slots.count)"
+        overlay.pageView = slots.indices.contains(currentIndex) ? slots[currentIndex].pageView : nil
+        updateVisibleRect()
+        overlay.setNeedsDisplay()
+    }
+
+    private func updateVisibleRect() {
+        guard slots.indices.contains(currentIndex) else { return }
+        let slot = slots[currentIndex]
+        let screen = CGRect(x: 0, y: topReserve, width: bounds.width, height: max(1, bounds.height - topReserve))
+        let visible = convert(screen, to: slot.pageView).intersection(slot.pageView.bounds)
+        slot.page.visibleRect = visible.isNull ? slot.pageView.bounds : visible
+    }
+
+    // MARK: Layout
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        overlay.frame = bounds
+        guard bounds.size != laidOutSize || topReserve != laidOutTopReserve else { return }
+        layoutPages()
+    }
+
+    /// Lays pages out for the window size, fitting every page and keeping the current one.
+    private func layoutPages() {
+        guard bounds.width > 0 else { return }
+        laidOutSize = bounds.size
+        laidOutTopReserve = topReserve
+        pager.frame = CGRect(x: 0, y: 0, width: slotStride, height: bounds.height)
+        pager.contentSize = CGSize(width: CGFloat(slots.count) * slotStride, height: bounds.height)
+        for (index, slot) in slots.enumerated() {
+            slot.frame = CGRect(x: CGFloat(index) * slotStride, y: 0, width: bounds.width, height: bounds.height)
+            slot.topReserve = topReserve
+            slot.fitPage()
+        }
+        addIndicator.center = CGPoint(x: CGFloat(slots.count) * slotStride + Layout.addPageOverscroll / 2 - Layout.gap,
+                                      y: topReserve + (bounds.height - topReserve) / 2)
+        pager.contentOffset = CGPoint(x: CGFloat(currentIndex) * slotStride, y: 0)
+        refreshLivePages()
+        pageDidChange()
+    }
+
+    // MARK: UIScrollViewDelegate (pager and page slots)
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? {
+        (scrollView as? PageSlotView)?.pageView
+    }
+
+    func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        (scrollView as? PageSlotView)?.centerPage()
+        afterPageMoved()
+    }
+
+    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
+        onNavigationBegan?()
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        onNavigationBegan?()
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === pager else { afterPageMoved(); return }
+        afterPageMoved()
+        updateAddIndicator()
+        guard !scrollingToPage, slotStride > 0, !slots.isEmpty else { return }
+        let index = min(max(Int((pager.contentOffset.x / slotStride).rounded()), 0), slots.count - 1)
+        guard index != currentIndex else { return }
+        currentIndex = index
+        refreshLivePages()
+        pageDidChange()
+        onCurrentPageChange?(index)
+    }
+
+    func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
+                                   targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        guard scrollView === pager, addArmed else { return }
+        addArmed = false
+        onAddPage?()
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        guard scrollView === pager else { return }
+        // Every page change resets zoom to fit. Done once the swipe settles, so the page
+        // being left doesn't jump while it is still on screen.
+        resetZoom(except: currentIndex)
+    }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        guard scrollView === pager else { return }
+        scrollingToPage = false
+        resetZoom(except: currentIndex)
+    }
+
+    private func afterPageMoved() {
+        updateVisibleRect()
+        if overlay.needsRedrawWhenPageMoves { overlay.setNeedsDisplay() }
+    }
+
+    /// Past the last page, a "+" appears; pulled far enough, letting go adds a page.
+    private func updateAddIndicator() {
+        let overscroll = pager.contentOffset.x - max(0, pager.contentSize.width - pager.bounds.width)
+        addIndicator.alpha = min(1, max(0, overscroll / Layout.addPageOverscroll))
+        addArmed = pager.isTracking && overscroll >= Layout.addPageOverscroll
+    }
+}
+
+// MARK: - Scroll views
+
+/// Asked by the scroll views before fingers may pan or pinch.
+@MainActor
+protocol NavigationGate: AnyObject {
+    /// Why fingers may not navigate right now, or nil. Pinches ignore palms: a palm doesn't
+    /// pinch, and firmly placed fingers can be as large as a palm's edge.
+    func blockReason(ignoringPalms: Bool) -> String?
+}
+
+extension NavigationGate {
+    /// True (and logged in debug builds) when the gesture must not start.
+    func refuses(_ gesture: String, ignoringPalms: Bool = false) -> Bool {
+        guard let reason = blockReason(ignoringPalms: ignoringPalms) else { return false }
+        #if DEBUG
+        print("Inkpad navigation: \(gesture) refused, \(reason)")
+        #endif
+        return true
+    }
+}
+
+/// The sideways pager. One page per screen width plus the gap.
+final class PagerScrollView: UIScrollView {
+    weak var navigationGate: NavigationGate?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isPagingEnabled = true
+        alwaysBounceHorizontal = true
+        alwaysBounceVertical = false
+        isDirectionalLockEnabled = true
+        showsHorizontalScrollIndicator = false
+        showsVerticalScrollIndicator = false
+        contentInsetAdjustmentBehavior = .never
+        clipsToBounds = false
+        // Pencil strokes must reach the canvas without the scroll view's touch delay.
+        delaysContentTouches = false
+        panGestureRecognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === panGestureRecognizer, navigationGate?.refuses("page swipe") == true { return false }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+}
+
+/// One page's zooming scroll view. Zoom ranges from fit page to `maxZoomOverFit` × fit.
+final class PageSlotView: UIScrollView {
+    let pageView: PageView
+    var page: PageModel { pageView.page }
+    weak var navigationGate: NavigationGate?
+    var topReserve: CGFloat = 0
+    private(set) var fitZoom: CGFloat = 1
+    private var margin: CGFloat { PageStripView.Layout.margin }
+
+    init(pageView: PageView) {
+        self.pageView = pageView
+        super.init(frame: .zero)
+        addSubview(pageView)
+        showsHorizontalScrollIndicator = false
+        showsVerticalScrollIndicator = false
+        contentInsetAdjustmentBehavior = .never
+        alwaysBounceHorizontal = false
+        alwaysBounceVertical = false
+        bouncesZoom = true
+        isDirectionalLockEnabled = true
+        delaysContentTouches = false
+        decelerationRate = .normal
+        let fingers = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        panGestureRecognizer.allowedTouchTypes = fingers
+        pinchGestureRecognizer?.allowedTouchTypes = fingers
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === pinchGestureRecognizer, navigationGate?.refuses("pinch", ignoringPalms: true) == true { return false }
+        if gestureRecognizer === panGestureRecognizer, navigationGate?.refuses("pan in page") == true { return false }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+
+    /// Zooms to fit the whole page in the window, below the toolbar, and centers it.
+    func fitPage() {
+        let size = page.size
+        guard bounds.width > 0, size.width > 0 else { return }
+        let available = CGSize(width: bounds.width - 2 * margin, height: bounds.height - topReserve - margin)
+        fitZoom = max(0.01, min(available.width / size.width, available.height / size.height))
+        minimumZoomScale = min(minimumZoomScale, fitZoom)
+        maximumZoomScale = fitZoom * PageStripView.Layout.maxZoomOverFit
+        zoomScale = fitZoom
+        minimumZoomScale = fitZoom
+        contentSize = pageView.frame.size
+        centerPage()
+        contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top)
+        pageView.updateGrid(pixelsPerPagePoint: fitZoom * traitCollection.displayScale)
+    }
+
+    /// Centers the page while it's smaller than the window, keeping it below the toolbar.
+    func centerPage() {
+        let size = CGSize(width: page.size.width * zoomScale, height: page.size.height * zoomScale)
+        let horizontal = max(margin, (bounds.width - size.width) / 2)
+        let vertical = max(0, (bounds.height - topReserve - margin - size.height) / 2)
+        contentInset = UIEdgeInsets(top: topReserve + vertical, left: horizontal, bottom: margin + vertical, right: horizontal)
+    }
+}
+
+// MARK: - Page view
+
+/// One page in page coordinates: paper, grid, photos and, while live, the page's canvas.
+final class PageView: UIView {
+    let page: PageModel
+    private let grid = CAShapeLayer()
+    private let photoLayer = UIView()
+    private var photoViews: [UUID: UIImageView] = [:]
+    private var shownPhotos: [PagePhoto] = []
+    private var photoSubscription: AnyCancellable?
+
+    static let paper = UIColor(red: 0.992, green: 0.986, blue: 0.968, alpha: 1)
+    static let gridSpacing: CGFloat = 28
+
+    init(page: PageModel) {
+        self.page = page
+        super.init(frame: CGRect(origin: .zero, size: page.size))
+        backgroundColor = Self.paper
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.12
+        layer.shadowRadius = 10
+        layer.shadowOffset = CGSize(width: 0, height: 3)
+        layer.shadowPath = UIBezierPath(rect: bounds).cgPath
+
+        grid.frame = bounds
+        grid.path = Self.gridPath(size: page.size)
+        grid.strokeColor = UIColor(red: 0.55, green: 0.64, blue: 0.72, alpha: 0.28).cgColor
+        grid.fillColor = nil
+        layer.addSublayer(grid)
+
+        photoLayer.frame = bounds
+        photoLayer.isUserInteractionEnabled = false
+        addSubview(photoLayer)
+        photoSubscription = page.$photos.sink { [weak self] photos in self?.show(photos) }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// Attaches or detaches the page's canvas. Only pages near the visible one are live.
+    func setLive(_ live: Bool) {
+        let canvas = page.canvas
+        if live, canvas.superview !== self {
+            canvas.frame = bounds
+            addSubview(canvas)
+        } else if !live, canvas.superview === self {
+            canvas.removeFromSuperview()
+        }
+    }
+
+    /// Sets grid lines to one pixel wide at fit page. They then scale with zoom like the
+    /// paper; a fixed one-pixel line rendered at fractional zoom looks smeared and faint.
+    func updateGrid(pixelsPerPagePoint scale: CGFloat) {
+        guard scale > 0 else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        grid.lineWidth = 1 / scale
+        CATransaction.commit()
+    }
+
+    private static func gridPath(size: CGSize) -> CGPath {
+        let path = CGMutablePath()
+        var x = gridSpacing
+        while x < size.width { path.move(to: CGPoint(x: x, y: 0)); path.addLine(to: CGPoint(x: x, y: size.height)); x += gridSpacing }
+        var y = gridSpacing
+        while y < size.height { path.move(to: CGPoint(x: 0, y: y)); path.addLine(to: CGPoint(x: size.width, y: y)); y += gridSpacing }
+        return path
+    }
+
+    private func show(_ photos: [PagePhoto]) {
+        let unchanged = shownPhotos.count == photos.count && zip(shownPhotos, photos).allSatisfy { pair in
+            pair.0.id == pair.1.id && pair.0.frame == pair.1.frame && pair.0.image === pair.1.image
+        }
+        guard !unchanged else { return }
+        shownPhotos = photos
+        let ids = Set(photos.map(\.id))
+        for (id, view) in photoViews where !ids.contains(id) { view.removeFromSuperview(); photoViews[id] = nil }
+        for photo in photos {
+            let view: UIImageView
+            if let existing = photoViews[photo.id] { view = existing }
+            else {
+                view = UIImageView()
+                view.contentMode = .scaleToFill
+                view.clipsToBounds = true
+                photoLayer.addSubview(view)
+                photoViews[photo.id] = view
+            }
+            if view.image !== photo.image { view.image = photo.image }
+            if view.frame != photo.frame { view.frame = photo.frame }
+        }
+        for view in photos.compactMap({ photoViews[$0.id] }) { photoLayer.bringSubviewToFront(view) }
+    }
+}
+
+// MARK: - Touch observation
+
+/// Watches every touch on the strip without taking part in gestures. It forwards Pencil
+/// touches to the editing overlay and acts as the palm filter for navigation.
+final class StripTouchObserver: UIGestureRecognizer, UIGestureRecognizerDelegate, NavigationGate {
+    /// Finger contacts with a larger radius (points) are treated as a palm. iPads report
+    /// `majorRadius` in steps of about 10.5 pt; a fingertip reads about 21 to 31, a firmly
+    /// placed finger up to about 63. 70 pt is roughly 13 mm on an 11" or 13" iPad.
+    static let palmRadius: CGFloat = 70
+    /// Navigation stays off this long after the Pencil lifts.
+    static let pencilGrace: TimeInterval = 0.3
+
+    var onPencilBegan: ((UITouch) -> Void)?
+    var onPencilMoved: ((UITouch) -> Void)?
+    var onPencilEnded: ((UITouch) -> Void)?
+    var onPencilCancelled: (() -> Void)?
+
+    private var active: [UITouch] = []
+    private var pencil: UITouch?
+    private var palms: [UITouch] = []
+    private var pencilLifted: TimeInterval = -.infinity
+
+    /// Touches that already ended never count, even if UIKit didn't report their end to us.
+    func blockReason(ignoringPalms: Bool) -> String? {
+        if let pencil, pencil.isOnGlass { return "Pencil is down" }
+        if !ignoringPalms, let palm = palms.first(where: \.isOnGlass) { return "palm on glass (radius \(palm.majorRadius))" }
+        let sinceLift = CACurrentMediaTime() - pencilLifted
+        if sinceLift < Self.pencilGrace { return "Pencil lifted \(Int(sinceLift * 1000)) ms ago" }
+        return nil
+    }
+
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+        delegate = self
+    }
+
+    convenience init() { self.init(target: nil, action: nil) }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        for touch in touches {
+            active.append(touch)
+            if touch.type == .pencil {
+                if pencil == nil { pencil = touch; onPencilBegan?(touch) }
+            } else {
+                notePossiblePalm(touch)
+            }
+        }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        for touch in touches {
+            if touch === pencil { onPencilMoved?(touch) }
+            // A contact can grow into a palm as the hand settles.
+            else if touch.type != .pencil { notePossiblePalm(touch) }
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        for touch in touches {
+            if touch === pencil { pencil = nil; pencilLifted = CACurrentMediaTime(); onPencilEnded?(touch) }
+            finish(touch)
+        }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        for touch in touches {
+            if touch === pencil { pencil = nil; pencilLifted = CACurrentMediaTime(); onPencilCancelled?() }
+            finish(touch)
+        }
+    }
+
+    private func notePossiblePalm(_ touch: UITouch) {
+        guard touch.majorRadius > Self.palmRadius, !palms.contains(where: { $0 === touch }) else { return }
+        palms.append(touch)
+        #if DEBUG
+        print("Inkpad navigation: palm detected, radius \(touch.majorRadius)")
+        #endif
+    }
+
+    private func finish(_ touch: UITouch) {
+        active.removeAll { $0 === touch || !$0.isOnGlass }
+        palms.removeAll { $0 === touch || !$0.isOnGlass }
+        // Never recognizes; failing once all touches are up lets it start fresh next time.
+        if active.isEmpty { state = .failed }
+    }
+
+    override func reset() {
+        super.reset()
+        active.removeAll()
+        palms.removeAll()
+        if pencil != nil { pencil = nil; pencilLifted = CACurrentMediaTime(); onPencilCancelled?() }
+    }
+}
+
+private extension UITouch {
+    var isOnGlass: Bool { phase != .ended && phase != .cancelled }
+}
+
+// MARK: - Add page indicator
+
+/// The "+" that appears when pulling past the last page.
+final class AddPageIndicator: UIView {
+    private let icon = UIImageView()
+    private let label = UILabel()
+
+    var isArmed = false {
+        didSet {
+            guard isArmed != oldValue else { return }
+            UIView.animate(withDuration: 0.15) { self.apply() }
+        }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: CGRect(x: 0, y: 0, width: 120, height: 90))
+        isUserInteractionEnabled = false
+        alpha = 0
+        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 40, weight: .regular)
+        icon.contentMode = .center
+        icon.frame = CGRect(x: 0, y: 0, width: 120, height: 56)
+        label.font = .systemFont(ofSize: 13, weight: .medium)
+        label.textAlignment = .center
+        label.frame = CGRect(x: 0, y: 60, width: 120, height: 20)
+        addSubview(icon)
+        addSubview(label)
+        apply()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private func apply() {
+        icon.image = UIImage(systemName: isArmed ? "plus.circle.fill" : "plus.circle")
+        icon.tintColor = isArmed ? .systemBlue : .secondaryLabel
+        label.text = isArmed ? "Release to add" : "New page"
+        label.textColor = isArmed ? .systemBlue : .secondaryLabel
+        transform = isArmed ? CGAffineTransform(scaleX: 1.1, y: 1.1) : .identity
+    }
+}
