@@ -3,18 +3,27 @@ import PhotosUI
 import SwiftUI
 
 struct InkpadView: View {
-    @ObservedObject var model: InkpadModel
+    @ObservedObject var notebook: NotebookModel
+
+    var body: some View {
+        NotebookEditorView(notebook: notebook, page: notebook.currentPage)
+    }
+}
+
+private struct NotebookEditorView: View {
+    @ObservedObject var notebook: NotebookModel
+    @ObservedObject var page: PageModel
     @StateObject private var editor = EditorState()
     @Namespace private var glassNamespace
 
     var body: some View {
         ZStack {
-            CanvasView(model: model, awaitingPastePoint: editor.awaitingPastePoint, onTap: { point in
-                if editor.awaitingPastePoint { model.paste(at: point); editor.awaitingPastePoint = false }
-                else { model.selectPhoto(at: point) }
+            CanvasView(notebook: notebook, page: page, awaitingPastePoint: editor.awaitingPastePoint, onTap: { point in
+                if editor.awaitingPastePoint { notebook.paste(at: point, on: page); editor.awaitingPastePoint = false }
+                else { page.selectPhoto(at: point) }
             })
                 .ignoresSafeArea()
-            if model.hasUnreadableDrawing {
+            if page.hasUnreadableDrawing {
                 Text("Saved drawing could not be opened. Editing is paused to protect it.")
                     .font(.subheadline)
                     .multilineTextAlignment(.center)
@@ -27,42 +36,42 @@ struct InkpadView: View {
             GlassGroup(spacing: 8) {
                 VStack(spacing: 8) {
                     toolbar
-                    if let strip = model.openStrip { optionStrip(strip) }
-                    if model.mode == .lasso && model.openStrip != .clearPage { selectionBar }
-                    if editor.awaitingPastePoint && model.openStrip != .clearPage { Text("Tap where you want to paste with Apple Pencil")
+                    if let strip = notebook.openStrip { optionStrip(strip) }
+                    if notebook.mode == .lasso && notebook.openStrip != .clearPage { selectionBar }
+                    if editor.awaitingPastePoint && notebook.openStrip != .clearPage { Text("Tap where you want to paste with Apple Pencil")
                         .font(.system(size: 13, weight: .medium))
                         .padding(9)
                         .panelBackground(Capsule(), id: "paste", in: glassNamespace) }
                 }
             }
                 // Animating these lets the glass strips flow out of the toolbar and back.
-                .animation(.smooth(duration: 0.35), value: model.openStrip)
-                .animation(.smooth(duration: 0.35), value: model.mode == .lasso)
+                .animation(.smooth(duration: 0.35), value: notebook.openStrip)
+                .animation(.smooth(duration: 0.35), value: notebook.mode == .lasso)
                 .animation(.smooth(duration: 0.35), value: editor.awaitingPastePoint)
-                .disabled(model.hasUnreadableDrawing)
+                .disabled(page.hasUnreadableDrawing)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 8)
                 .padding(.top, 8)
         }
         .alert("Inkpad", isPresented: Binding(
-            get: { model.errorMessage != nil },
-            set: { if !$0 { model.errorMessage = nil } }
+            get: { notebook.errorMessage != nil },
+            set: { if !$0 { notebook.errorMessage = nil } }
         )) {
-            Button("OK", role: .cancel) { model.errorMessage = nil }
+            Button("OK", role: .cancel) { notebook.errorMessage = nil }
         } message: {
-            Text(model.errorMessage ?? "")
+            Text(notebook.errorMessage ?? "")
         }
         .onChange(of: editor.pickedPhoto) { _, item in
             guard let item else { return }
             Task {
                 guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) else {
-                    await MainActor.run { model.errorMessage = "The selected photo could not be opened."; editor.pickedPhoto = nil }
+                    await MainActor.run { notebook.errorMessage = "The selected photo could not be opened."; editor.pickedPhoto = nil }
                     return
                 }
-                await MainActor.run { model.addPhoto(image, at: nil); editor.pickedPhoto = nil }
+                await MainActor.run { notebook.addPhoto(image); editor.pickedPhoto = nil }
             }
         }
-        .onChange(of: model.mode) { _, _ in editor.awaitingPastePoint = false }
+        .onChange(of: notebook.mode) { _, _ in editor.awaitingPastePoint = false }
         .preferredColorScheme(.light)
     }
 
@@ -78,35 +87,35 @@ struct InkpadView: View {
     private func toolbarContent(compact: Bool) -> some View {
         HStack(spacing: compact ? 0 : 5) {
             Button {
-                model.tapWritingTool()
+                notebook.tapWritingTool()
             } label: {
-                writingIcon(model.writingTool)
+                writingIcon(notebook.writingTool)
                     .frame(width: 44, height: 44)
-                    .foregroundStyle(model.mode == .writing(model.writingTool) ? .white : .primary)
-                    .background(model.mode == .writing(model.writingTool) ? Color(red: 0.13, green: 0.20, blue: 0.30) : .clear, in: RoundedRectangle(cornerRadius: 12))
+                    .foregroundStyle(notebook.mode == .writing(notebook.writingTool) ? .white : .primary)
+                    .background(notebook.mode == .writing(notebook.writingTool) ? Color(red: 0.13, green: 0.20, blue: 0.30) : .clear, in: RoundedRectangle(cornerRadius: 12))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(model.writingTool.name), tool options")
-            .accessibilityAddTraits(model.mode == .writing(model.writingTool) ? .isSelected : [])
+            .accessibilityLabel("\(notebook.writingTool.name), tool options")
+            .accessibilityAddTraits(notebook.mode == .writing(notebook.writingTool) ? .isSelected : [])
 
-            toolButton("Eraser options", symbol: model.settings.eraserKind == .deleteLine ? "eraser.line.dashed" : "eraser", selected: model.mode == .eraser) {
-                model.tapEraser()
+            toolButton("Eraser options", symbol: notebook.settings.eraserKind == .deleteLine ? "eraser.line.dashed" : "eraser", selected: notebook.mode == .eraser) {
+                notebook.tapEraser()
             }
-            toolButton("Lasso selection", symbol: "lasso", selected: model.mode == .lasso) { model.selectLasso() }
+            toolButton("Lasso selection", symbol: "lasso", selected: notebook.mode == .lasso) { notebook.selectLasso() }
             PhotosPicker(selection: $editor.pickedPhoto, matching: .images) {
                 Image(systemName: "photo.badge.plus").font(.system(size: 18, weight: .medium)).frame(width: 44, height: 44)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Insert photo")
-            toolButton("Move page", symbol: "hand.draw", selected: model.mode == .move) {
-                model.selectMove()
+            toolButton("Move page", symbol: "hand.draw", selected: notebook.mode == .move) {
+                notebook.selectMove()
             }
 
             if !compact { divider }
 
-            Button { model.toggleStrip(.colors) } label: {
-                ColorSwatch(color: Color(uiColor: model.writingSelection.color.uiColor(for: model.writingTool)), size: 22)
+            Button { notebook.toggleStrip(.colors) } label: {
+                ColorSwatch(color: Color(uiColor: notebook.writingSelection.color.uiColor(for: notebook.writingTool)), size: 22)
                     .frame(width: 44, height: 44)
                     .opacity(colorAvailable ? 1 : 0.58)
                     .contentShape(Rectangle())
@@ -114,7 +123,7 @@ struct InkpadView: View {
             .buttonStyle(.plain)
             .disabled(!colorAvailable)
             .overlay { if !colorAvailable { UnavailableSlash().allowsHitTesting(false) } }
-            .accessibilityLabel("\(model.writingSelection.color.name) ink, color options")
+            .accessibilityLabel("\(notebook.writingSelection.color.name) ink, color options")
             .accessibilityValue(colorAvailable ? "Available" : "Unavailable")
             widthButton(index: selectedWidthIndex)
 
@@ -122,12 +131,12 @@ struct InkpadView: View {
 
             if compact {
                 Menu {
-                    Button("Undo", systemImage: "arrow.uturn.backward") { model.undo() }
-                        .disabled(!model.canUndo)
-                    Button("Redo", systemImage: "arrow.uturn.forward") { model.redo() }
-                        .disabled(!model.canRedo)
-                    Button("Clear Page", systemImage: "trash", role: .destructive) { model.toggleStrip(.clearPage) }
-                        .disabled(!model.canClearPage)
+                    Button("Undo", systemImage: "arrow.uturn.backward") { notebook.undo() }
+                        .disabled(!notebook.canUndo)
+                    Button("Redo", systemImage: "arrow.uturn.forward") { notebook.redo() }
+                        .disabled(!notebook.canRedo)
+                    Button("Clear Page", systemImage: "trash", role: .destructive) { notebook.toggleStrip(.clearPage) }
+                        .disabled(!page.canClear)
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 18, weight: .medium))
@@ -135,76 +144,76 @@ struct InkpadView: View {
                 }
                 .accessibilityLabel("More page actions")
             } else {
-                toolButton("Undo", symbol: "arrow.uturn.backward", selected: false) { model.undo() }
-                    .disabled(!model.canUndo)
-                toolButton("Redo", symbol: "arrow.uturn.forward", selected: false) { model.redo() }
-                    .disabled(!model.canRedo)
-                toolButton("Clear Page", symbol: "trash", selected: model.openStrip == .clearPage) { model.toggleStrip(.clearPage) }
-                    .disabled(!model.canClearPage)
+                toolButton("Undo", symbol: "arrow.uturn.backward", selected: false) { notebook.undo() }
+                    .disabled(!notebook.canUndo)
+                toolButton("Redo", symbol: "arrow.uturn.forward", selected: false) { notebook.redo() }
+                    .disabled(!notebook.canRedo)
+                toolButton("Clear Page", symbol: "trash", selected: notebook.openStrip == .clearPage) { notebook.toggleStrip(.clearPage) }
+                    .disabled(!page.canClear)
             }
         }
     }
 
     private func widthButton(index: Int) -> some View {
-        Button { model.toggleStrip(.widths) } label: {
+        Button { notebook.toggleStrip(.widths) } label: {
             Capsule()
                 .fill(Color.primary)
                 .frame(width: 24, height: [2.5, 5, 8][index])
                 .frame(width: 44, height: 44)
-                .opacity(model.settings.isWidthAvailable ? 1 : 0.58)
+                .opacity(notebook.settings.isWidthAvailable ? 1 : 0.58)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(!model.settings.isWidthAvailable)
-        .overlay { if !model.settings.isWidthAvailable { UnavailableSlash().allowsHitTesting(false) } }
+        .disabled(!notebook.settings.isWidthAvailable)
+        .overlay { if !notebook.settings.isWidthAvailable { UnavailableSlash().allowsHitTesting(false) } }
         .accessibilityLabel("Stroke width, \(widthNames[index]), width options")
-        .accessibilityValue(model.settings.isWidthAvailable ? "Available" : "Unavailable")
+        .accessibilityValue(notebook.settings.isWidthAvailable ? "Available" : "Unavailable")
     }
 
     @ViewBuilder
-    private func optionStrip(_ strip: InkpadModel.OptionStrip) -> some View {
+    private func optionStrip(_ strip: NotebookModel.OptionStrip) -> some View {
         Group {
             switch strip {
             case .tools:
                 HStack(spacing: 4) {
                     ForEach(WritingTool.allCases) { tool in
                         Button {
-                            model.selectWritingTool(tool)
+                            notebook.selectWritingTool(tool)
                         } label: {
                             VStack(spacing: 3) {
                                 writingIcon(tool).frame(height: 23)
                                 Text(tool.name).font(.system(size: 11, weight: .medium)).lineLimit(1)
                             }
                             .frame(width: 84, height: 55)
-                            .background(model.writingTool == tool ? Color.blue.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 11))
+                            .background(notebook.writingTool == tool ? Color.blue.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 11))
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(tool.name)
-                        .accessibilityAddTraits(model.writingTool == tool ? .isSelected : [])
+                        .accessibilityAddTraits(notebook.writingTool == tool ? .isSelected : [])
                     }
                 }
             case .colors:
                 HStack(spacing: 4) {
-                    ForEach(model.writingTool.colors) { color in
-                        Button { model.selectColor(color) } label: {
-                            ColorSwatch(color: Color(uiColor: color.uiColor(for: model.writingTool)), size: 24)
+                    ForEach(notebook.writingTool.colors) { color in
+                        Button { notebook.selectColor(color) } label: {
+                            ColorSwatch(color: Color(uiColor: color.uiColor(for: notebook.writingTool)), size: 24)
                                 .frame(width: 52, height: 52)
                                 .overlay {
                                     Circle()
-                                        .strokeBorder(model.writingSelection.color == color ? Color.primary : .clear, lineWidth: 2)
+                                        .strokeBorder(notebook.writingSelection.color == color ? Color.primary : .clear, lineWidth: 2)
                                         .frame(width: 34, height: 34)
                                 }
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("\(color.name) ink")
-                        .accessibilityAddTraits(model.writingSelection.color == color ? .isSelected : [])
+                        .accessibilityAddTraits(notebook.writingSelection.color == color ? .isSelected : [])
                     }
                 }
             case .widths:
                 HStack(spacing: 4) {
                     ForEach(0..<3) { index in
-                        Button { model.selectWidth(index) } label: {
+                        Button { notebook.selectWidth(index) } label: {
                             VStack(spacing: 5) {
                                 Capsule().fill(Color.primary).frame(width: 30, height: [2.5, 5, 8][index])
                                 Text(widthNames[index]).font(.system(size: 11, weight: .medium))
@@ -221,7 +230,7 @@ struct InkpadView: View {
             case .eraser:
                 HStack(spacing: 4) {
                     ForEach(EraserKind.allCases) { kind in
-                        Button { model.selectEraserKind(kind) } label: {
+                        Button { notebook.selectEraserKind(kind) } label: {
                             VStack(spacing: 3) {
                                 Image(systemName: kind == .deleteLine ? "eraser.line.dashed" : "eraser")
                                     .font(.system(size: 19, weight: .medium))
@@ -229,20 +238,20 @@ struct InkpadView: View {
                                 Text(kind.name).font(.system(size: 11, weight: .medium))
                             }
                             .frame(width: 84, height: 55)
-                            .background(model.settings.eraserKind == kind ? Color.blue.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 11))
+                            .background(notebook.settings.eraserKind == kind ? Color.blue.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 11))
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityAddTraits(model.settings.eraserKind == kind ? .isSelected : [])
+                        .accessibilityAddTraits(notebook.settings.eraserKind == kind ? .isSelected : [])
                     }
                     Toggle("Auto-deselect", isOn: Binding(
-                        get: { model.returnToWritingAfterErase },
-                        set: { model.setReturnToWritingAfterErase($0) }
+                        get: { notebook.returnToWritingAfterErase },
+                        set: { notebook.setReturnToWritingAfterErase($0) }
                     ))
                     .font(.system(size: 12))
                     .toggleStyle(CheckmarkToggleStyle())
                     .padding(.horizontal, 8)
-                    .accessibilityLabel("Return to \(model.writingTool.name) after one eraser stroke")
+                    .accessibilityLabel("Return to \(notebook.writingTool.name) after one eraser stroke")
                 }
             case .clearPage:
                 VStack(spacing: 8) {
@@ -250,15 +259,15 @@ struct InkpadView: View {
                         .font(.system(size: 13))
                         .multilineTextAlignment(.center)
                     HStack(spacing: 8) {
-                        Button("Cancel") { model.openStrip = nil }
+                        Button("Cancel") { notebook.openStrip = nil }
                             .buttonStyle(.bordered)
                         Button("Clear Page", role: .destructive) {
-                            model.clearPage()
+                            notebook.clearPage()
                             editor.awaitingPastePoint = false
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(.red)
-                        .disabled(!model.canClearPage)
+                        .disabled(!page.canClear)
                     }
                 }
                 .padding(.horizontal, 8)
@@ -271,12 +280,12 @@ struct InkpadView: View {
 
     private var selectionBar: some View {
         HStack(spacing: 8) {
-            if model.selection != nil {
-                selectionAction("Cut", "scissors") { model.cutSelection() }
-                selectionAction("Copy", "doc.on.doc") { model.copySelection() }
-                selectionAction("Duplicate", "plus.square.on.square") { model.duplicateSelection() }
-                selectionAction("Delete", "trash") { model.deleteSelection() }
-                selectionAction("Deselect", "xmark.circle") { model.clearSelection() }
+            if page.selection != nil {
+                selectionAction("Cut", "scissors") { page.cutSelection() }
+                selectionAction("Copy", "doc.on.doc") { page.copySelection() }
+                selectionAction("Duplicate", "plus.square.on.square") { page.duplicateSelection() }
+                selectionAction("Delete", "trash") { page.deleteSelection() }
+                selectionAction("Deselect", "xmark.circle") { page.clearSelection() }
                 Text("Drag to move · Drag corner to resize")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
@@ -308,14 +317,14 @@ struct InkpadView: View {
     }
 
     private var selectedWidthIndex: Int {
-        model.mode == .eraser ? model.settings.eraserWidthIndex : model.writingSelection.widthIndex
+        notebook.mode == .eraser ? notebook.settings.eraserWidthIndex : notebook.writingSelection.widthIndex
     }
 
     private var widthNames: [String] {
-        model.mode == .eraser ? ["Small", "Medium", "Large"] : ["Fine", "Regular", "Bold"]
+        notebook.mode == .eraser ? ["Small", "Medium", "Large"] : ["Fine", "Regular", "Bold"]
     }
 
-    private var colorAvailable: Bool { model.settings.isColorAvailable(model.writingSelection.color) }
+    private var colorAvailable: Bool { notebook.settings.isColorAvailable(notebook.writingSelection.color) }
 
     @ViewBuilder
     private func writingIcon(_ tool: WritingTool) -> some View {
@@ -452,41 +461,42 @@ private struct UnavailableSlash: View {
 }
 
 private struct CanvasView: UIViewRepresentable {
-    let model: InkpadModel
+    let notebook: NotebookModel
+    let page: PageModel
     let awaitingPastePoint: Bool
     let onTap: (CGPoint) -> Void
 
     func makeUIView(context: Context) -> CanvasContainerUIView {
-        let container = CanvasContainerUIView(canvas: model.canvas)
-        model.gridView = container.grid
-        container.interaction.onLasso = { [weak model] in model?.select(in: $0) }
-        container.interaction.onErase = { [weak model] in model?.eraseLines(along: $0) }
-        container.interaction.onClassicErase = { [weak model] in model?.eraseClassic(along: $0) }
-        container.interaction.onMove = { [weak model] in model?.moveSelection(by: $0) }
-        container.interaction.onResize = { [weak model] in model?.resizeSelection(to: $0) }
+        let container = CanvasContainerUIView(canvas: page.canvas)
+        page.gridView = container.grid
+        container.interaction.onLasso = { [weak page] in page?.select(in: $0) }
+        container.interaction.onErase = { [weak notebook, weak page] in if let page { notebook?.eraseLines(along: $0, on: page) } }
+        container.interaction.onClassicErase = { [weak notebook, weak page] in if let page { notebook?.eraseClassic(along: $0, on: page) } }
+        container.interaction.onMove = { [weak page] in page?.moveSelection(by: $0) }
+        container.interaction.onResize = { [weak page] in page?.resizeSelection(to: $0) }
         container.interaction.onTap = onTap
-        container.interaction.onPencilInteractionBegin = { [weak model] in model?.openStrip = nil }
-        container.interaction.makeSelectionPreview = { [weak model] in
-            guard let model, let selection = model.selection else { return nil }
-            return Self.selectionPreview(model: model, selection: selection)
+        container.interaction.onPencilInteractionBegin = { [weak notebook] in notebook?.openStrip = nil }
+        container.interaction.makeSelectionPreview = { [weak page] in
+            guard let page, let selection = page.selection else { return nil }
+            return Self.selectionPreview(page: page, selection: selection)
         }
         return container
     }
 
-    private static func selectionPreview(model: InkpadModel, selection: PageSelection) -> UIImage? {
+    private static func selectionPreview(page: PageModel, selection: PageSelection) -> UIImage? {
         let bounds = selection.bounds.standardized
         guard bounds.width > 0, bounds.height > 0 else { return nil }
         let scale = min(1, 1024 / max(bounds.width, bounds.height))
         let size = CGSize(width: max(1, bounds.width * scale), height: max(1, bounds.height * scale))
         let renderer = UIGraphicsImageRenderer(size: size)
         return renderer.image { _ in
-            for photo in model.photos where selection.photoIDs.contains(photo.id) {
+            for photo in page.photos where selection.photoIDs.contains(photo.id) {
                 let frame = CGRect(x: (photo.frame.minX - bounds.minX) * scale,
                                    y: (photo.frame.minY - bounds.minY) * scale,
                                    width: photo.frame.width * scale, height: photo.frame.height * scale)
                 photo.image.draw(in: frame)
             }
-            let strokes = model.canvas.drawing.strokes
+            let strokes = page.canvas.drawing.strokes
             let chosen = selection.strokeIndices.compactMap { strokes.indices.contains($0) ? strokes[$0] : nil }
             if !chosen.isEmpty {
                 let ink = PKDrawing(strokes: chosen).image(from: bounds, scale: scale)
@@ -497,14 +507,14 @@ private struct CanvasView: UIViewRepresentable {
 
     func updateUIView(_ uiView: CanvasContainerUIView, context: Context) {
         uiView.interaction.onTap = onTap
-        uiView.photos = model.photos
-        uiView.interaction.selectionBounds = model.selection?.bounds
-        uiView.interaction.lineWidth = model.settings.eraserWidth
+        uiView.photos = page.photos
+        uiView.interaction.selectionBounds = page.selection?.bounds
+        uiView.interaction.lineWidth = notebook.settings.eraserWidth
         uiView.interaction.awaitingPastePoint = awaitingPastePoint
-        if model.hasUnreadableDrawing { uiView.interaction.mode = .none }
-        else if model.mode == .lasso { uiView.interaction.mode = .lasso }
-        else if model.mode == .eraser && model.settings.eraserKind == .deleteLine { uiView.interaction.mode = .deleteLine }
-        else if model.mode == .eraser && model.usesCustomClassicEraser { uiView.interaction.mode = .classic }
+        if page.hasUnreadableDrawing { uiView.interaction.mode = .none }
+        else if notebook.mode == .lasso { uiView.interaction.mode = .lasso }
+        else if notebook.mode == .eraser && notebook.settings.eraserKind == .deleteLine { uiView.interaction.mode = .deleteLine }
+        else if notebook.mode == .eraser && notebook.usesCustomClassicEraser { uiView.interaction.mode = .classic }
         else { uiView.interaction.mode = .none }
     }
 }

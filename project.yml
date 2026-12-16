@@ -31,3 +31,4 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: net.zehan.Inkpad
         TARGETED_DEVICE_FAMILY: "2"
+    scheme: {}

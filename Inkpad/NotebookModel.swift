@@ -1,0 +1,325 @@
+import Combine
+import PencilKit
+import SwiftUI
+
+extension InkColor {
+    var uiColor: UIColor {
+        return switch self {
+        case .black: .black
+        case .blue: UIColor(red: 0.20, green: 0.40, blue: 0.74, alpha: 1)
+        case .cyan: UIColor(red: 0.08, green: 0.64, blue: 0.78, alpha: 1)
+        case .green: UIColor(red: 0.16, green: 0.45, blue: 0.33, alpha: 1)
+        case .lightGreen: UIColor(red: 0.42, green: 0.76, blue: 0.28, alpha: 1)
+        case .red: UIColor(red: 0.73, green: 0.32, blue: 0.27, alpha: 1)
+        case .yellow: UIColor(red: 0.96, green: 0.75, blue: 0.20, alpha: 1)
+        case .white: .white
+        }
+    }
+
+    func uiColor(for tool: WritingTool) -> UIColor {
+        guard tool == .marker else { return uiColor }
+        return switch self {
+        case .yellow: UIColor(red: 1.0, green: 0.82, blue: 0.12, alpha: 1)
+        case .red: UIColor(red: 0.96, green: 0.32, blue: 0.34, alpha: 1)
+        case .blue: UIColor(red: 0.26, green: 0.60, blue: 0.96, alpha: 1)
+        case .green: UIColor(red: 0.25, green: 0.78, blue: 0.47, alpha: 1)
+        default: uiColor
+        }
+    }
+}
+
+/// The notebook level: tool and settings, toolbar state, the page list, the one undo
+/// history shared by every page, and saving. Editing itself lives in `PageModel`.
+@MainActor
+final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelegate, PageModelHost {
+    enum OptionStrip { case tools, colors, widths, eraser, clearPage }
+
+    @Published private(set) var settings = ToolSettings()
+    @Published var openStrip: OptionStrip?
+    @Published private(set) var canUndo = false
+    @Published private(set) var canRedo = false
+    @Published var errorMessage: String?
+    @Published private(set) var pages: [PageModel] = []
+    @Published private(set) var currentPageIndex = 0
+
+    /// One history for the whole notebook. Page canvases return it as their undo manager.
+    let undoManager = UndoManager()
+    private let store: DrawingStore
+    private var saveTask: Task<Void, Never>?
+    private let returnAfterEraseKey = "ReturnToWritingAfterErase"
+
+    var currentPage: PageModel { pages[currentPageIndex] }
+    var mode: CanvasMode { settings.activeMode }
+    var writingTool: WritingTool { settings.lastWritingTool }
+    var writingSelection: ToolSettings.WritingSelection { settings.selection(for: writingTool) }
+    var returnToWritingAfterErase: Bool { settings.returnToWritingAfterErase }
+    var usesCustomClassicEraser: Bool { settings.eraserKind == .classic && settings.classicWidthIndex == 2 }
+
+    override init() {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        store = DrawingStore(url: support.appendingPathComponent("drawing.pkdrawing"))
+        super.init()
+        settings.returnToWritingAfterErase = UserDefaults.standard.object(forKey: returnAfterEraseKey) as? Bool ?? true
+
+        let page = PageModel(undoManager: undoManager)
+        attach(page)
+        restore(into: page)
+        pages = [page]
+        page.activate()
+        updateUndoState()
+    }
+
+    private func attach(_ page: PageModel) {
+        page.host = self
+        let pencilInteraction = UIPencilInteraction()
+        pencilInteraction.delegate = self
+        page.canvas.addInteraction(pencilInteraction)
+        page.apply(toolConfiguration)
+    }
+
+    // MARK: Tools
+
+    func tapWritingTool() {
+        let isCurrent = mode == .writing(writingTool)
+        settings.activateWriting(writingTool)
+        setTool()
+        openStrip = isCurrent ? (openStrip == .tools ? nil : .tools) : nil
+    }
+
+    func selectWritingTool(_ tool: WritingTool) {
+        settings.activateWriting(tool)
+        setTool()
+        openStrip = nil
+    }
+
+    func tapEraser() {
+        let isCurrent = mode == .eraser
+        settings.activateEraser()
+        setTool()
+        openStrip = isCurrent ? (openStrip == .eraser ? nil : .eraser) : nil
+    }
+
+    func selectLasso() {
+        settings.activateLasso()
+        setTool()
+        openStrip = nil
+    }
+
+    func selectMove() {
+        settings.activateMove()
+        setTool()
+        openStrip = nil
+    }
+
+    func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
+        togglePencilEraser()
+    }
+
+    @available(iOS 17.5, *)
+    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
+        togglePencilEraser()
+    }
+
+    @available(iOS 17.5, *)
+    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
+        guard squeeze.phase == .ended else { return }
+        togglePencilEraser()
+    }
+
+    private func togglePencilEraser() {
+        settings.togglePencilEraser()
+        setTool()
+        openStrip = nil
+    }
+
+    func selectColor(_ color: InkColor) {
+        guard settings.isColorAvailable(color) else { return }
+        settings.selectColor(color, for: writingTool)
+        settings.activateWriting(writingTool)
+        setTool()
+        openStrip = nil
+    }
+
+    func selectWidth(_ index: Int) {
+        guard settings.isWidthAvailable else { return }
+        if mode == .eraser {
+            if settings.eraserKind == .classic { settings.selectClassicWidth(index) }
+            else { settings.selectDeleteLineWidth(index) }
+        } else {
+            settings.selectWidth(index, for: writingTool)
+        }
+        setTool()
+        openStrip = nil
+    }
+
+    func selectEraserKind(_ kind: EraserKind) {
+        settings.eraserKind = kind
+        setTool()
+        openStrip = nil
+    }
+
+    func toggleStrip(_ strip: OptionStrip) {
+        if strip == .clearPage && !currentPage.canClear { return }
+        if strip == .colors && !settings.isColorAvailable(writingSelection.color) { return }
+        if strip == .widths && !settings.isWidthAvailable { return }
+        openStrip = openStrip == strip ? nil : strip
+    }
+
+    func setReturnToWritingAfterErase(_ enabled: Bool) {
+        settings.returnToWritingAfterErase = enabled
+        UserDefaults.standard.set(enabled, forKey: returnAfterEraseKey)
+    }
+
+    /// Applies the current tool to every page canvas, so switching pages keeps the tool.
+    private func setTool() {
+        if mode != .lasso { for page in pages { page.clearSelection() } }
+        let configuration = toolConfiguration
+        for page in pages { page.apply(configuration) }
+    }
+
+    private var toolConfiguration: CanvasToolConfiguration {
+        let moving = mode == .move
+        let drawing = !moving && mode != .lasso && !(mode == .eraser && (settings.eraserKind == .deleteLine || usesCustomClassicEraser))
+        var tool: PKTool?
+        switch mode {
+        case .writing(let writing):
+            let selection = settings.selection(for: writing)
+            tool = PKInkingTool(writing.inkType, color: selection.color.uiColor(for: writing), width: writing.widths[selection.widthIndex])
+        case .eraser:
+            tool = settings.eraserKind == .deleteLine || usesCustomClassicEraser
+                ? PKEraserTool(.vector)
+                : PKEraserTool(.fixedWidthBitmap, width: settings.classicWidths[settings.classicWidthIndex])
+        case .move, .lasso:
+            tool = nil
+        }
+        return CanvasToolConfiguration(tool: tool, drawingEnabled: drawing, scrollsWithPencil: moving)
+    }
+
+    /// After one eraser stroke, optionally return to the last writing tool.
+    private func didEndUsingTool() {
+        let prior = mode
+        settings.didEndUsingTool()
+        if mode != prior { setTool() }
+    }
+
+    // MARK: Page actions that touch notebook state
+
+    func clearPage() {
+        openStrip = nil
+        currentPage.clear()
+    }
+
+    func paste(at point: CGPoint, on page: PageModel) {
+        do { try page.paste(at: point) }
+        catch { errorMessage = error.localizedDescription }
+    }
+
+    func addPhoto(_ image: UIImage) {
+        currentPage.addPhoto(image)
+        selectLasso()
+    }
+
+    func eraseLines(along path: [CGPoint], on page: PageModel) {
+        page.eraseLines(along: path, radius: settings.deleteLineWidths[settings.deleteLineWidthIndex] / 2)
+        didEndUsingTool()
+    }
+
+    func eraseClassic(along points: [CGPoint], on page: PageModel) {
+        guard !page.hasUnreadableDrawing else { return }
+        page.eraseClassic(along: points, radius: settings.classicWidths[settings.classicWidthIndex] / 2)
+        didEndUsingTool()
+    }
+
+    // MARK: Undo
+
+    func undo() {
+        openStrip = nil
+        guard canUndo else { return }
+        undoManager.undo()
+        // Steps restore their own selection; only the lasso shows one.
+        if mode != .lasso { for page in pages { page.clearSelection() } }
+        updateUndoStateSoon()
+        scheduleSave()
+    }
+
+    func redo() {
+        openStrip = nil
+        guard canRedo else { return }
+        undoManager.redo()
+        // Steps restore their own selection; only the lasso shows one.
+        if mode != .lasso { for page in pages { page.clearSelection() } }
+        updateUndoStateSoon()
+        scheduleSave()
+    }
+
+    private func updateUndoStateSoon() {
+        DispatchQueue.main.async { [weak self] in self?.updateUndoState() }
+    }
+
+    private func updateUndoState() {
+        if canUndo != undoManager.canUndo { canUndo = undoManager.canUndo }
+        if canRedo != undoManager.canRedo { canRedo = undoManager.canRedo }
+        for page in pages { page.refreshInkState() }
+    }
+
+    // MARK: PageModelHost
+
+    func pageDidEdit(_ page: PageModel) {
+        updateUndoStateSoon()
+        scheduleSave()
+    }
+
+    func pageDidBeginUsingTool(_ page: PageModel) {
+        if openStrip != nil { openStrip = nil }
+    }
+
+    func pageDidEndUsingTool(_ page: PageModel) {
+        guard mode == .eraser else { return }
+        didEndUsingTool()
+    }
+
+    func pageWillBeginScrolling(_ page: PageModel) {
+        openStrip = nil
+    }
+
+    func shapeSnapPointSize(for page: PageModel) -> CGFloat? {
+        guard case .writing(let tool) = mode, let sizes = tool.shapePointSizes else { return nil }
+        return sizes[settings.selection(for: tool).widthIndex]
+    }
+
+    // MARK: Saving
+
+    func saveNow() {
+        saveTask?.cancel()
+        saveTask = nil
+        // Phase 3 moves to one file per page. Until then the notebook has exactly one page.
+        guard let page = pages.first, !page.hasUnreadableDrawing else { return }
+        do {
+            try store.savePage(page.drawing, photos: page.photos)
+            errorMessage = nil
+        } catch {
+            errorMessage = "Your drawing could not be saved. Keep Inkpad open and try again."
+        }
+    }
+
+    private func restore(into page: PageModel) {
+        do {
+            if let saved = try store.loadPage() {
+                page.load(drawing: saved.drawing, photos: saved.photos)
+            }
+        } catch {
+            page.markUnreadable()
+            errorMessage = "Your saved drawing could not be opened. Inkpad will not replace it."
+        }
+    }
+
+    private func scheduleSave() {
+        guard pages.contains(where: { !$0.hasUnreadableDrawing }) else { return }
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            self?.saveNow()
+        }
+    }
+}
