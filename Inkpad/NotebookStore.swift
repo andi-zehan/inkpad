@@ -430,7 +430,7 @@ struct LibraryStore {
         }
         let original = manifest
         let manager = FileManager.default
-        let names = (try? manager.contentsOfDirectory(atPath: root.path)) ?? []
+        let names = try manager.contentsOfDirectory(atPath: root.path)
         for name in names where name.hasPrefix(Self.deletingPrefix) {
             try? manager.removeItem(at: root.appendingPathComponent(name))
         }

@@ -75,7 +75,7 @@ struct PageSidebar: View {
                 .disabled(page.hasUnreadableDrawing)
             Divider()
             Button("Delete", systemImage: "trash", role: .destructive) { notebook.deletePage(page) }
-                .disabled(!notebook.canDeletePages)
+                .disabled(!notebook.canDeletePages || page.hasUnreadableDrawing)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Page \(index + 1)")

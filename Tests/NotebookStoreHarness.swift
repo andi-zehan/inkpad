@@ -237,6 +237,34 @@ enum NotebookStoreHarness {
             expect(try library.loadManifest() == opened.manifest, "the repaired library is saved")
         }
 
+        // Opening an existing library must surface directory enumeration failures.
+        do {
+            let support = try makeTemporaryFolder()
+            let library = LibraryStore(root: support.appendingPathComponent("Notebooks"),
+                                       legacyDrawingURL: support.appendingPathComponent("none"))
+            let manifest = try library.open().manifest
+            let originalBytes = try Data(contentsOf: library.manifestURL)
+            try FileManager.default.setAttributes([.posixPermissions: 0o300], ofItemAtPath: library.root.path)
+            defer {
+                try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: library.root.path)
+                try? FileManager.default.removeItem(at: support)
+            }
+
+            // Some environments (including privileged users) ignore mode bits. Skip there.
+            do {
+                _ = try FileManager.default.contentsOfDirectory(atPath: library.root.path)
+                try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: library.root.path)
+                print("SKIP: directory permission bits do not prevent enumeration")
+            } catch {
+                var threw = false
+                do { _ = try library.open() } catch { threw = true }
+                expect(threw, "directory enumeration failure is propagated by library.open")
+                expect(try Data(contentsOf: library.manifestURL) == originalBytes,
+                       "directory enumeration failure leaves library.json untouched")
+                expect(manifest.notebookIDs.count == 1, "permission fixture contains an existing notebook")
+            }
+        }
+
         print("PASS: A4 sizes, legacy migration (once, byte-for-byte), fresh notebook, per-page saving, page order, thumbnails, unreadable and newer files, library v1 upgrade, folders, move, rename, delete, repair")
     }
 }

@@ -46,7 +46,7 @@ An infinite canvas was considered and **parked**. It's harder to build (an area 
 
 - **Notebook view:** pages side by side in an outer container that handles paging (sideways), zoom and pan.
 - **Page view:** one `PKCanvasView` per page, with its own scrolling off. Each page has its own photo layer, grid and editor overlay, all in page coordinates.
-- **Only nearby pages are live:** the visible page plus one on each side get a real canvas. Pages further away show a cached image or nothing. This keeps memory and canvas start-up cost bounded.
+- **Only nearby pages are live.** Opening a notebook creates lightweight page models and loads the current page and its immediate neighbours. When a clean page leaves that window, Inkpad releases its canvas, drawing and photos. Dirty pages stay loaded until saving succeeds. The strip still keeps layout views for all pages. Undo snapshots and cached thumbnails also use memory.
 
 ### Model split
 
@@ -63,11 +63,11 @@ As built in phase 2: `NotebookModel` (`Inkpad/NotebookModel.swift`) and `PageMod
 
 ### Undo
 
-One notebook-wide history. The notebook owns one `UndoManager`; every page canvas (`InkCanvasView`) returns it as its `undoManager`, so PencilKit's stroke undo and our own edits share it.
+The notebook owns the toolbar's shared `UndoManager`. Each canvas has a separate, one-step PencilKit history. When PencilKit reports a changed drawing, the page records the previous drawing, photos and selection in the notebook history. Those snapshots target the page model, so undo and redo survive eviction of the original canvas.
 
 Undo steps also remember the selection, so undoing a lasso move or duplicate keeps the content selected. A selection is shown only while the lasso is active, and is dropped when PencilKit itself changes the stroke count, since it refers to strokes by index. Undo and redo apply the step and then scroll to its page if it isn't the current one. Page operations (add, delete, reorder, duplicate) are undoable steps too.
 
-As built in phase 4: PencilKit's stroke steps don't say which canvas they belong to, so the notebook finds a step's page by watching which page reports an edit while the step runs (collected until the next run loop pass). That's why it scrolls after the step rather than before: the change is already there when the page arrives. Adding a page is an undo step; undoing it removes the page (and its file) but keeps the page in memory for redo.
+The notebook watches which pages report edits during a step and switches pages on the next run loop pass. Deleting a page removes its file and releases its canvas. Undo retains the content needed to restore the page.
 
 ### Zoom
 
@@ -115,7 +115,7 @@ The rule: **the Pencil edits, fingers navigate.**
 **Pencil**
 - Always uses the current tool: write, erase, lasso, shapes, photos.
 - Never scrolls or turns pages.
-- Pencil double-tap or squeeze keeps toggling the eraser.
+- Pencil double-tap or squeeze toggles the eraser. One `UIPencilInteraction` belongs to the page strip and stays in place as canvases come and go.
 
 **One finger** (option A: the natural default)
 - At fit page: a horizontal swipe turns the page.
@@ -171,7 +171,7 @@ As built in phase 7 (`Inkpad/PDFExport.swift`):
 - The document title is the notebook's name, and so is the suggested file name (characters file systems refuse become "-").
 - Export is a plain **save** for now: the PDF is made in memory, then the system Save dialog (`fileExporter`) asks where in Files to put it.
 - **Wanted: sending the PDF from the share sheet too** (Mail, Messages, AirDrop and so on), next to Save. The first version used the share sheet (`ShareLink` with a `Transferable` that wrote the file when asked) and was dropped because the app froze for about 6 seconds after the tap before the sheet appeared. **The cause is not known.** Measured in the Simulator only (iPad Pro 13-inch): the PDF itself took 28 ms for 3 pages and was written at the *end* of the wait, so the time went into the share sheet preparing before it asked for the file. Untested ideas: `ShareLink`'s lazy `Transferable` handover, the sheet looking up share extensions on first use, or the Simulator alone. To try: time it on a real iPad; make the PDF first and pass a finished file URL (`ShareLink(item: url)` or `UIActivityViewController` with the URL) to see if the lazy handover is the cost; check whether a second share in the same session is faster.
-- From the editor: the **Export PDF** button after Pages (in the "…" menu when the toolbar is compact). It uses the pages in memory, so unsaved changes are included. Off when the notebook or any of its pages couldn't be opened.
+- The editor's **Export PDF** button follows Pages (in the “…” menu when compact). Export uses loaded pages, including unsaved edits, and reads unloaded pages individually from disk. A known unreadable page disables export. If export discovers an unreadable page, it stops without producing a partial PDF.
 - From the library: long-press a notebook, then **Export PDF**. Pages are loaded from disk one at a time.
 - Rendering runs on the main thread. That's fast for typical notebooks (milliseconds per page without photos); move it off the main thread if a long notebook with photos shows a pause.
 
@@ -180,7 +180,7 @@ As built in phase 7 (`Inkpad/PDFExport.swift`):
 1. **Zoom test (throwaway). Done: scale view chosen, sharp zoom parked; see "Chosen approach".** 2–3 page canvases in a zooming, sideways-paging container, on a real iPad. Measure ink sharpness when zoomed, stroke delay (including first stroke, see `TODO.md`) and memory. Choose plain scaling or the canvas `zoomScale` approach.
 2. **Model split. Done.** Split `InkpadModel` into the notebook level and page level. Still one page on screen. No visible change.
 3. **Notebook storage. Done.** The notebook package format, saving per page, migrating the existing drawing, fixing A4 page coordinates.
-4. **Paging and gestures. Done; to check on a real iPad:** palm filter thresholds (`StripTouchObserver.palmRadius`, `pencilGrace`; strengthened once to 60 pt and 0.5 s), accidental page turns while writing, and undoing a stroke on another page (PencilKit's undo on a canvas that isn't live). Sideways paging, one-finger navigation with palm filters, pinch to zoom, resetting to fit on page change, swipe-and-hold "+", the shared undo history across pages. Remove "Move page" mode. Draw the grid per page.
+4. **Paging and gestures. Done; to check on a real iPad:** palm filter thresholds (`StripTouchObserver.palmRadius`, `pencilGrace`; strengthened once to 60 pt and 0.5 s), accidental page turns while writing, and undoing a Pencil stroke after its original canvas has been released. Sideways paging, one-finger navigation with palm filters, pinch to zoom, resetting to fit on page change, swipe-and-hold "+", the shared undo history across pages. Remove "Move page" mode. Draw the grid per page.
 5. **Thumbnail sidebar. Built (2026-12-16).** A floating panel on the leading edge (`Inkpad/PageSidebar.swift`), opened by the **Pages** toolbar button. Tap a thumbnail to go there; drag to reorder; long-press for New Page Before, New Page After, Duplicate and Delete (off for the last page); Add Page at the end. Every action is an undo step, and the page on screen stays on screen when pages move. The panel floats over the pages rather than pushing them aside. Cached thumbnails, toolbar button, reorder, delete, duplicate, insert.
 6. **Library. Built (2026-12-16).** `Inkpad/LibraryView.swift` and `Inkpad/LibraryModel.swift`. A Files-style grid of folders and notebooks; each notebook shows its first-page thumbnail as the cover (rendered from the page and cached in `thumbs/` if missing), its name and when it last changed. **New Notebook** asks for a name (default: today's date) and portrait or landscape (the last choice is remembered), then opens the notebook. **New Folder** asks for a name (default "New Folder"). Long-press for Rename, Move (a list of all folders) and Delete. The **Library** button at the leading end of the editor's toolbar saves and closes the notebook and returns to the folder it was opened from. It stays enabled on a page that couldn't be opened. The tool and its settings carry over from one notebook to the next. An unreadable `library.json` shows "Library Unavailable" and nothing is written.
 7. **PDF export. Built (2026-12-16).** See "As built in phase 7" under PDF export.

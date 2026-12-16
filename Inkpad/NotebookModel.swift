@@ -42,13 +42,14 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
     @Published private(set) var pages: [PageModel] = []
     @Published private(set) var currentPageIndex = 0
 
-    /// One history for the whole notebook. Page canvases return it as their undo manager.
+    /// One snapshot history for page edits and page operations across the notebook.
     let undoManager = UndoManager()
     let thumbnails = PageThumbnails()
     /// The name from notebook.json. Renaming happens in the library, while the notebook is closed.
     private(set) var name = ""
     /// Nil when the notebook could not be opened; then nothing is ever saved over it.
     private var store: NotebookStore?
+    private var isClosed = false
     private var dirtyPages: Set<UUID> = []
     /// Pages edited by the undo or redo step being run; nil outside of one.
     private var pagesChangedByStep: Set<UUID>?
@@ -81,7 +82,6 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
             pages = manifest.pages.map { id in
                 let page = PageModel(id: id, size: manifest.pageSize, undoManager: undoManager)
                 attach(page)
-                restore(page, from: store)
                 return page
             }
         } catch {
@@ -91,23 +91,22 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
             pages = [page]
             errorMessage = "Your notebook could not be opened. Inkpad will not replace it."
         }
-        for page in pages { page.activate() }
+        maintainLivePages()
         updateUndoState()
     }
 
-    /// Saves and lets go of the history before the notebook is closed.
-    func close() {
+    /// Saves and lets go of the history only when the notebook can be closed.
+    @discardableResult
+    func close() -> Bool {
+        guard saveNow() else { return false }
+        isClosed = true
         openStrip = nil
-        saveNow()
         undoManager.removeAllActions()
+        return true
     }
 
     private func attach(_ page: PageModel) {
         page.host = self
-        let pencilInteraction = UIPencilInteraction()
-        pencilInteraction.delegate = self
-        page.canvas.addInteraction(pencilInteraction)
-        page.apply(toolConfiguration)
     }
 
     // MARK: Tools
@@ -201,7 +200,7 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
     private func setTool() {
         if mode != .lasso { for page in pages { page.clearSelection() } }
         let configuration = toolConfiguration
-        for page in pages { page.apply(configuration) }
+        for page in pages where page.isCanvasLoaded { page.apply(configuration) }
     }
 
     private var toolConfiguration: CanvasToolConfiguration {
@@ -236,6 +235,7 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
         currentPage.clearSelection()
         openStrip = nil
         currentPageIndex = index
+        maintainLivePages()
     }
 
     /// Appends an empty page and shows it. The page gets a file on its first save.
@@ -253,16 +253,17 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
     /// Inserts a copy of a page (ink and photos) after it and shows the copy.
     func duplicatePage(_ page: PageModel) {
         guard store != nil, !page.hasUnreadableDrawing, let index = pages.firstIndex(where: { $0 === page }) else { return }
+        guard let content = contentForPage(page), !page.hasUnreadableDrawing else { return }
         let copy = makePage { copy in
-            copy.load(drawing: PKDrawing(strokes: SelectionStrokeIdentity.refreshed(page.drawing.strokes)),
-                      photos: page.photos.map { PagePhoto(id: UUID(), image: $0.image, frame: $0.frame, imageData: $0.imageData) })
+            copy.load(drawing: PKDrawing(strokes: SelectionStrokeIdentity.refreshed(content.drawing.strokes)),
+                      photos: content.photos.map { PagePhoto(id: UUID(), image: $0.image, frame: $0.frame, imageData: $0.imageData) })
         }
         insert(copy, at: index + 1)
     }
 
     /// Deletes a page. The last page of a notebook can't be deleted.
     func deletePage(_ page: PageModel) {
-        guard store != nil else { return }
+        guard store != nil, contentForPage(page) != nil, !page.hasUnreadableDrawing else { return }
         remove(page)
     }
 
@@ -282,6 +283,7 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
         undoManager.registerUndo(withTarget: self) { notebook in notebook.movePage(from: destination, to: source) }
         pages = reordered
         currentPageIndex = pages.firstIndex { $0 === shown } ?? 0
+        maintainLivePages()
         updateUndoStateSoon()
     }
 
@@ -308,7 +310,8 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
         currentPageIndex = index
         // A copy, or a page brought back by redo, has no file yet; save it.
         if page.hasInk || !page.photos.isEmpty { dirtyPages.insert(page.id) }
-        thumbnails.set(PageThumbnails.render(page), for: page.id)
+        if let content = contentForPage(page) { thumbnails.set(PageThumbnails.render(pageSize: page.size, drawing: content.drawing, photos: content.photos), for: page.id) }
+        maintainLivePages()
         updateUndoStateSoon()
         scheduleSave()
     }
@@ -316,13 +319,17 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
     /// Takes a page out of the notebook, registering its return as the undo step. The page
     /// stays in memory for redo; its file is deleted.
     private func remove(_ page: PageModel) {
-        guard pages.count > 1, let index = pages.firstIndex(where: { $0 === page }) else { return }
+        guard !page.hasUnreadableDrawing, pages.count > 1,
+              let index = pages.firstIndex(where: { $0 === page }) else { return }
+        guard let content = contentForPage(page) else { return }
         var order = pages.map(\.id)
         order.remove(at: index)
         guard saveOrder(order) else { return }
+        page.load(drawing: content.drawing, photos: content.photos)
+        page.clearSelection()
+        page.evict(retainingContent: true)
         undoManager.registerUndo(withTarget: self) { notebook in notebook.insert(page, at: index) }
         let shown = currentPage
-        page.clearSelection()
         openStrip = nil
         pages.remove(at: index)
         dirtyPages.remove(page.id)
@@ -330,6 +337,7 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
         try? store?.deletePage(page.id)
         // Keep showing the same page, or the one before the removed page if it was shown.
         currentPageIndex = pages.firstIndex(where: { $0 === shown }) ?? max(0, index - 1)
+        maintainLivePages()
         updateUndoStateSoon()
     }
 
@@ -364,9 +372,17 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
         catch { errorMessage = error.localizedDescription }
     }
 
-    func addPhoto(_ image: UIImage) {
-        currentPage.addPhoto(image)
-        selectLasso()
+    /// Applies a picker result to the page that was shown when the photo was chosen.
+    /// A removed page or closed notebook must not receive a late result.
+    func addPhoto(_ image: UIImage, toPageID pageID: UUID) {
+        guard !isClosed, store != nil,
+              let page = pages.first(where: { $0.id == pageID }),
+              !page.hasUnreadableDrawing else { return }
+        _ = page.canvas
+        guard !page.hasUnreadableDrawing else { return }
+        page.addPhoto(image)
+        if page === currentPage { selectLasso() }
+        else { page.clearSelection() }
     }
 
     func eraseLines(along path: [CGPoint], on page: PageModel) {
@@ -423,7 +439,7 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
     private func updateUndoState() {
         if canUndo != undoManager.canUndo { canUndo = undoManager.canUndo }
         if canRedo != undoManager.canRedo { canRedo = undoManager.canRedo }
-        for page in pages { page.refreshInkState() }
+        for page in pages where page.isCanvasLoaded { page.refreshInkState() }
     }
 
     // MARK: PageModelHost
@@ -452,14 +468,16 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
     // MARK: Saving
 
     /// Writes only the pages that changed since the last save.
-    func saveNow() {
+    @discardableResult
+    func saveNow() -> Bool {
         saveTask?.cancel()
         saveTask = nil
-        guard let store else { return }
+        guard let store else { return true }
         var failed = false
         for page in pages where dirtyPages.contains(page.id) && !page.hasUnreadableDrawing {
             do {
-                try store.savePage(page.id, drawing: page.drawing, photos: page.photos)
+                guard let content = contentForPage(page) else { failed = true; continue }
+                try store.savePage(page.id, drawing: content.drawing, photos: content.photos)
                 dirtyPages.remove(page.id)
                 refreshThumbnail(page, in: store)
             } catch {
@@ -468,6 +486,8 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
         }
         if failed { errorMessage = saveFailedMessage }
         else if errorMessage == saveFailedMessage { errorMessage = nil }
+        if !failed { maintainLivePages() }
+        return !failed
     }
 
     // MARK: Thumbnails
@@ -482,25 +502,42 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
         } else if let store, !dirtyPages.contains(page.id) {
             refreshThumbnail(page, in: store)
         } else {
-            thumbnails.set(PageThumbnails.render(page), for: page.id)
+            if let content = contentForPage(page) { thumbnails.set(PageThumbnails.render(pageSize: page.size, drawing: content.drawing, photos: content.photos), for: page.id) }
         }
     }
 
     private func refreshThumbnail(_ page: PageModel, in store: NotebookStore) {
-        let image = PageThumbnails.render(page)
+        guard let content = contentForPage(page) else { return }
+        let image = PageThumbnails.render(pageSize: page.size, drawing: content.drawing, photos: content.photos)
         thumbnails.set(image, for: page.id)
         // Only a cache: if writing fails, it is rendered again next time.
         if let png = image.pngData() { try? store.saveThumbnail(page.id, png: png) }
     }
 
-    private func restore(_ page: PageModel, from store: NotebookStore) {
-        do {
-            if let saved = try store.loadPage(page.id) {
-                page.load(drawing: saved.drawing, photos: saved.photos)
-            }
-        } catch {
+    func contentForPage(_ page: PageModel) -> (drawing: PKDrawing, photos: [PagePhoto])? {
+        if page.isCanvasLoaded { return (page.drawing, page.photos) }
+        if let content = page.unloadedContent { return content }
+        guard let store else { return nil }
+        do { return try store.loadPage(page.id) ?? (PKDrawing(), []) }
+        catch {
             page.markUnreadable()
             errorMessage = "A saved page could not be opened. Inkpad will not replace it."
+            return nil
+        }
+    }
+
+    func configureCanvas(for page: PageModel) {
+        page.apply(toolConfiguration)
+    }
+
+    private func maintainLivePages() {
+        guard !pages.isEmpty else { return }
+        for (index, page) in pages.enumerated() where abs(index - currentPageIndex) <= 1 {
+            guard !page.isCanvasLoaded else { continue }
+            _ = page.canvas
+        }
+        for (index, page) in pages.enumerated() where abs(index - currentPageIndex) > 1 && page.isCanvasLoaded && !dirtyPages.contains(page.id) {
+            page.evict()
         }
     }
 

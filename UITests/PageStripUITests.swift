@@ -30,7 +30,14 @@ final class PageStripUITests: XCTestCase {
     private func pullLeft() {
         let start = strip.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
         let end = strip.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5))
-        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.7)
+    }
+
+    /// Crosses the add threshold quickly and releases without holding there.
+    private func pullQuicklyPastLastPage() {
+        let start = strip.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+        let end = strip.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
     }
 
     func testSwipeTurnsPages() {
@@ -53,6 +60,17 @@ final class PageStripUITests: XCTestCase {
         waitForPage(count, count: count)
         pullLeft()
         waitForPage(count + 1, count: count + 1)
+    }
+
+    func testQuickPullPastLastPageDoesNotAddPageWithoutHold() {
+        let count = position.count
+        for _ in 1..<count { strip.swipeLeft() }
+        waitForPage(count, count: count)
+
+        pullQuicklyPastLastPage()
+        sleep(1)
+        XCTAssertEqual(position.count, count, "a quick pull past the threshold without a hold must not add a page")
+        XCTAssertEqual(position.page, count, "a quick pull must leave the last existing page selected")
     }
 
     /// Adding a page is an undo step: undo removes it and shows the page before, even

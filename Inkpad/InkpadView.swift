@@ -77,12 +77,13 @@ private struct NotebookEditorView: View {
         }
         .onChange(of: editor.pickedPhoto) { _, item in
             guard let item else { return }
+            let targetPageID = page.id
             Task {
                 guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) else {
                     await MainActor.run { notebook.errorMessage = "The selected photo could not be opened."; editor.pickedPhoto = nil }
                     return
                 }
-                await MainActor.run { notebook.addPhoto(image); editor.pickedPhoto = nil }
+                await MainActor.run { notebook.addPhoto(image, toPageID: targetPageID); editor.pickedPhoto = nil }
             }
         }
         .fileExporter(isPresented: Binding(get: { editor.exportedPDF != nil }, set: { if !$0 { editor.exportedPDF = nil } }),
@@ -512,7 +513,7 @@ private struct PageStrip: UIViewRepresentable {
     let onTap: (CGPoint) -> Void
 
     func makeUIView(context: Context) -> PageStripView {
-        let strip = PageStripView()
+        let strip = PageStripView(pencilDelegate: notebook)
         strip.onCurrentPageChange = { [weak notebook] in notebook?.showPage($0) }
         strip.onAddPage = { [weak notebook] in notebook?.addPage() }
         strip.onNavigationBegan = { [weak notebook] in notebook?.didBeginNavigating() }

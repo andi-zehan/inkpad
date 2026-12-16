@@ -99,7 +99,8 @@ extension NotebookModel {
         guard canExport else { throw PDFExport.ExportError.unreadablePage }
         let pages = pages
         return try PDFExport.make(name: name, pageSize: currentPage.size, pageCount: pages.count) { index in
-            (pages[index].drawing, pages[index].photos)
+            guard let content = contentForPage(pages[index]) else { throw PDFExport.ExportError.unreadablePage }
+            return content
         }
     }
 }

@@ -34,12 +34,18 @@ final class PageStripView: UIView, UIScrollViewDelegate {
     private let pager = PagerScrollView()
     private let touches = StripTouchObserver()
     private let addIndicator = AddPageIndicator()
+    private let pencilInteraction = UIPencilInteraction()
     private var slots: [PageSlotView] = []
     private(set) var currentIndex = 0
     private var laidOutSize = CGSize.zero
     private var laidOutTopReserve: CGFloat = -1
     /// Set while scrolling to a page in code, so the pages passed on the way aren't reported.
     private var scrollingToPage = false
+    private var dragStartIndex: Int?
+    private var suppressScrollCommit = false
+    private var addHold: Task<Void, Never>?
+    private var holdPosition: CGFloat?
+    private var addedDuringDrag = false
     private var addArmed = false {
         didSet {
             guard addArmed != oldValue else { return }
@@ -60,17 +66,24 @@ final class PageStripView: UIView, UIScrollViewDelegate {
         addSubview(pager)
         pager.addSubview(addIndicator)
         addSubview(overlay)
+        addInteraction(pencilInteraction)
 
         touches.onPencilBegan = { [weak self] touch in self?.overlay.pencilBegan(touch) }
         touches.onPencilMoved = { [weak self] touch in self?.overlay.pencilMoved(touch) }
         touches.onPencilEnded = { [weak self] touch in self?.overlay.pencilEnded(touch) }
         touches.onPencilCancelled = { [weak self] in self?.overlay.pencilCancelled() }
+        touches.onNavigationBlocked = { [weak self] pencil in self?.cancelNavigation(pencil: pencil) }
         addGestureRecognizer(touches)
 
         isAccessibilityElement = true
         accessibilityIdentifier = "pageStrip"
         accessibilityLabel = "Notebook page"
         accessibilityTraits = .adjustable
+    }
+
+    convenience init(pencilDelegate: UIPencilInteractionDelegate) {
+        self.init(frame: .zero)
+        pencilInteraction.delegate = pencilDelegate
     }
 
     // VoiceOver: swipe up or down to turn pages.
@@ -116,7 +129,9 @@ final class PageStripView: UIView, UIScrollViewDelegate {
             layoutPages()
         }
         guard slots.indices.contains(current), current != currentIndex else { return }
-        show(page: current, animated: window != nil)
+        // The hold already earned the new page. Move to it directly while the finger is
+        // still down so the old overscroll cannot spring back first.
+        show(page: current, animated: window != nil && !(addedDuringDrag && pager.isDragging))
     }
 
     private func show(page index: Int, animated: Bool) {
@@ -203,6 +218,12 @@ final class PageStripView: UIView, UIScrollViewDelegate {
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        if scrollView === pager {
+            // UIKit may interrupt an animated page turn with a finger drag.
+            scrollingToPage = false
+            dragStartIndex = currentIndex
+            addedDuringDrag = false
+        }
         onNavigationBegan?()
     }
 
@@ -210,7 +231,7 @@ final class PageStripView: UIView, UIScrollViewDelegate {
         guard scrollView === pager else { afterPageMoved(); return }
         afterPageMoved()
         updateAddIndicator()
-        guard !scrollingToPage, slotStride > 0, !slots.isEmpty else { return }
+        guard !scrollingToPage, !suppressScrollCommit, slotStride > 0, !slots.isEmpty else { return }
         let index = min(max(Int((pager.contentOffset.x / slotStride).rounded()), 0), slots.count - 1)
         guard index != currentIndex else { return }
         currentIndex = index
@@ -221,13 +242,18 @@ final class PageStripView: UIView, UIScrollViewDelegate {
 
     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
                                    targetContentOffset: UnsafeMutablePointer<CGPoint>) {
-        guard scrollView === pager, addArmed else { return }
+        guard scrollView === pager else { return }
+        cancelAddHold()
+        dragStartIndex = nil
+        if addedDuringDrag, slots.indices.contains(currentIndex) {
+            targetContentOffset.pointee.x = CGFloat(currentIndex) * slotStride
+        }
         addArmed = false
-        onAddPage?()
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         guard scrollView === pager else { return }
+        dragStartIndex = nil
         // Every page change resets zoom to fit. Done once the swipe settles, so the page
         // being left doesn't jump while it is still on screen.
         resetZoom(except: currentIndex)
@@ -244,11 +270,71 @@ final class PageStripView: UIView, UIScrollViewDelegate {
         if overlay.needsRedrawWhenPageMoves { overlay.setNeedsDisplay() }
     }
 
-    /// Past the last page, a "+" appears; pulled far enough, letting go adds a page.
+    /// Past the last page, a "+" appears; holding the pull creates a page.
     private func updateAddIndicator() {
         let overscroll = pager.contentOffset.x - max(0, pager.contentSize.width - pager.bounds.width)
         addIndicator.alpha = min(1, max(0, overscroll / Layout.addPageOverscroll))
-        addArmed = pager.isTracking && overscroll >= Layout.addPageOverscroll
+        let eligible = !suppressScrollCommit && pager.isDragging && !addedDuringDrag && overscroll >= Layout.addPageOverscroll
+        addArmed = eligible
+        guard eligible else { cancelAddHold(); return }
+        // A continuing pull is not a hold. Small offset noise does not restart the clock.
+        if let holdPosition, abs(pager.contentOffset.x - holdPosition) < 3 { return }
+        cancelAddHold()
+        holdPosition = pager.contentOffset.x
+        addHold = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            self?.finishAddHold()
+        }
+    }
+
+    private func cancelAddHold() {
+        addHold?.cancel()
+        addHold = nil
+        holdPosition = nil
+    }
+
+    private func finishAddHold() {
+        guard addArmed, pager.isDragging, !addedDuringDrag,
+              touches.blockReason(ignoringPalms: false) == nil else { return }
+        cancelAddHold()
+        addedDuringDrag = true
+        addArmed = false
+        dragStartIndex = nil
+        onAddPage?()
+    }
+
+    private func cancelNavigation(pencil: Bool) {
+        cancelAddHold()
+        addArmed = false
+        let restore = addedDuringDrag ? currentIndex : (dragStartIndex ?? currentIndex)
+        suppressScrollCommit = true
+        scrollingToPage = false
+        cancelActive(pager.panGestureRecognizer)
+        for slot in slots {
+            cancelActive(slot.panGestureRecognizer)
+            if slot.isDecelerating {
+                slot.setContentOffset(slot.contentOffset, animated: false)
+            }
+            if pencil, let pinch = slot.pinchGestureRecognizer {
+                cancelActive(pinch)
+            }
+        }
+        if currentIndex != restore {
+            currentIndex = restore
+            refreshLivePages()
+            pageDidChange()
+            onCurrentPageChange?(restore)
+        }
+        pager.setContentOffset(CGPoint(x: CGFloat(restore) * slotStride, y: 0), animated: false)
+        dragStartIndex = nil
+        suppressScrollCommit = false
+    }
+
+    private func cancelActive(_ gesture: UIGestureRecognizer) {
+        guard gesture.state == .began || gesture.state == .changed else { return }
+        gesture.isEnabled = false
+        gesture.isEnabled = true
     }
 }
 
@@ -401,12 +487,16 @@ final class PageView: UIView {
 
     /// Attaches or detaches the page's canvas. Only pages near the visible one are live.
     func setLive(_ live: Bool) {
-        let canvas = page.canvas
-        if live, canvas.superview !== self {
-            canvas.frame = bounds
-            addSubview(canvas)
-        } else if !live, canvas.superview === self {
-            canvas.removeFromSuperview()
+        if live {
+            let canvas = page.canvas
+            show(page.photos)
+            if canvas.superview !== self {
+                canvas.frame = bounds
+                addSubview(canvas)
+            }
+        } else {
+            page.attachedCanvas?.removeFromSuperview()
+            show([])
         }
     }
 
@@ -482,6 +572,8 @@ final class StripTouchObserver: UIGestureRecognizer, UIGestureRecognizerDelegate
     var onPencilMoved: ((UITouch) -> Void)?
     var onPencilEnded: ((UITouch) -> Void)?
     var onPencilCancelled: (() -> Void)?
+    /// True for Pencil, false for a palm. Palms leave pinch recognition alone.
+    var onNavigationBlocked: ((Bool) -> Void)?
 
     private var active: [UITouch] = []
     private var pencil: UITouch?
@@ -515,7 +607,7 @@ final class StripTouchObserver: UIGestureRecognizer, UIGestureRecognizerDelegate
         for touch in touches {
             active.append(touch)
             if touch.type == .pencil {
-                if pencil == nil { pencil = touch; onPencilBegan?(touch) }
+                if pencil == nil { pencil = touch; onNavigationBlocked?(true); onPencilBegan?(touch) }
             } else {
                 notePossiblePalm(touch)
             }
@@ -547,6 +639,7 @@ final class StripTouchObserver: UIGestureRecognizer, UIGestureRecognizerDelegate
     private func notePossiblePalm(_ touch: UITouch) {
         guard touch.majorRadius > Self.palmRadius, !palms.contains(where: { $0 === touch }) else { return }
         palms.append(touch)
+        onNavigationBlocked?(false)
         #if DEBUG
         print("Inkpad navigation: palm detected, radius \(touch.majorRadius)")
         #endif
@@ -605,7 +698,7 @@ final class AddPageIndicator: UIView {
     private func apply() {
         icon.image = UIImage(systemName: isArmed ? "plus.circle.fill" : "plus.circle")
         icon.tintColor = isArmed ? .systemBlue : .secondaryLabel
-        label.text = isArmed ? "Release to add" : "New page"
+        label.text = isArmed ? "Hold to add" : "New page"
         label.textColor = isArmed ? .systemBlue : .secondaryLabel
         transform = isArmed ? CGAffineTransform(scaleX: 1.1, y: 1.1) : .identity
     }

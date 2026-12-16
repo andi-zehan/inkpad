@@ -6,6 +6,8 @@ import UIKit
 @MainActor
 protocol PageModelHost: AnyObject {
     /// The page's content changed (a stroke, an undo step, or an edit of ours).
+    func configureCanvas(for page: PageModel)
+    func contentForPage(_ page: PageModel) -> (drawing: PKDrawing, photos: [PagePhoto])?
     func pageDidEdit(_ page: PageModel)
     func pageDidBeginUsingTool(_ page: PageModel)
     func pageDidEndUsingTool(_ page: PageModel)
@@ -41,16 +43,52 @@ final class PageModel: NSObject, ObservableObject, Identifiable, PKCanvasViewDel
     let id: UUID
     @Published private(set) var photos: [PagePhoto] = []
     @Published private(set) var selection: PageSelection? {
-        didSet { selectionStrokeCount = selection == nil ? nil : canvas.drawing.strokes.count }
+        didSet { selectionStrokeCount = selection == nil ? nil : (liveCanvas?.drawing ?? unloadedDrawing ?? PKDrawing()).strokes.count }
     }
     /// Stroke count when the selection was made; its stroke indices are valid only while it holds.
     private var selectionStrokeCount: Int?
     @Published private(set) var hasInk = false
     @Published private(set) var hasUnreadableDrawing = false
 
-    let canvas: InkCanvasView
+    private var liveCanvas: InkCanvasView?
+    private var unloadedDrawing: PKDrawing?
+    private var lastDrawing = PKDrawing()
+    var isCanvasLoaded: Bool { liveCanvas != nil }
+    var attachedCanvas: InkCanvasView? { liveCanvas }
+    var unloadedContent: (drawing: PKDrawing, photos: [PagePhoto])? {
+        guard let unloadedDrawing else { return nil }
+        return (unloadedDrawing, photos)
+    }
+    var canvas: InkCanvasView {
+        if let liveCanvas { return liveCanvas }
+        let canvas = makeCanvas()
+        if let unloadedDrawing { canvas.drawing = unloadedDrawing; self.unloadedDrawing = nil }
+        else if let content = host?.contentForPage(self) {
+            canvas.drawing = content.drawing
+            photos = content.photos
+        }
+        liveCanvas = canvas
+        lastDrawing = canvas.drawing
+        canvas.delegate = self
+        host?.configureCanvas(for: self)
+        refreshInkState()
+        return canvas
+    }
+
+    /// Releases the canvas; deleted pages retain content for structural undo.
+    func evict(retainingContent: Bool = false) {
+        guard let canvas = liveCanvas else { return }
+        canvas.delegate = nil
+        canvas.discardNativeUndo()
+        canvas.removeFromSuperview()
+        liveCanvas = nil
+        unloadedDrawing = retainingContent ? canvas.drawing : nil
+        if !retainingContent { photos = [] }
+        lastDrawing = PKDrawing()
+    }
     let size: CGSize
     weak var host: PageModelHost?
+    private let undoManager: UndoManager
     /// The part of the page on screen, in page coordinates. Kept up to date by the page strip.
     var visibleRect: CGRect
     private var suppressDrawingChange = false
@@ -61,9 +99,13 @@ final class PageModel: NSObject, ObservableObject, Identifiable, PKCanvasViewDel
     init(id: UUID = UUID(), size: CGSize, undoManager: UndoManager) {
         self.id = id
         self.size = size
+        self.undoManager = undoManager
         visibleRect = CGRect(origin: .zero, size: size)
-        canvas = InkCanvasView(sharedUndoManager: undoManager)
         super.init()
+    }
+
+    private func makeCanvas() -> InkCanvasView {
+        let canvas = InkCanvasView()
         let fingerBlocker = FingerTouchBlocker(target: nil, action: nil)
         fingerBlocker.canvas = canvas
         canvas.addGestureRecognizer(fingerBlocker)
@@ -88,17 +130,19 @@ final class PageModel: NSObject, ObservableObject, Identifiable, PKCanvasViewDel
         canvas.contentSize = size
         canvas.minimumZoomScale = 1
         canvas.maximumZoomScale = 1
+        return canvas
     }
 
     /// Starts listening to the canvas. Call after loading, so loading is not an edit.
     func activate() {
-        canvas.delegate = self
+        if let liveCanvas { liveCanvas.delegate = self }
         refreshInkState()
     }
 
     /// Sets saved content without recording an undo step.
     func load(drawing: PKDrawing, photos: [PagePhoto]) {
-        canvas.drawing = drawing
+        if let liveCanvas { liveCanvas.drawing = drawing } else { unloadedDrawing = drawing }
+        lastDrawing = drawing
         self.photos = photos
         refreshInkState()
     }
@@ -106,10 +150,11 @@ final class PageModel: NSObject, ObservableObject, Identifiable, PKCanvasViewDel
     /// The saved page exists but could not be read: lock it so nothing overwrites it.
     func markUnreadable() {
         hasUnreadableDrawing = true
-        canvas.isUserInteractionEnabled = false
+        liveCanvas?.isUserInteractionEnabled = false
     }
 
     func apply(_ configuration: CanvasToolConfiguration) {
+        guard let canvas = liveCanvas else { return }
         canvas.drawingGestureRecognizer.isEnabled = configuration.drawingEnabled
         // Off, PencilKit's own Pencil taps and long presses can't fire under our overlay.
         canvas.isUserInteractionEnabled = configuration.drawingEnabled && !hasUnreadableDrawing
@@ -117,7 +162,7 @@ final class PageModel: NSObject, ObservableObject, Identifiable, PKCanvasViewDel
     }
 
     func refreshInkState() {
-        let ink = !canvas.drawing.strokes.isEmpty
+        let ink = !(liveCanvas?.drawing ?? unloadedDrawing ?? PKDrawing()).strokes.isEmpty
         if hasInk != ink { hasInk = ink }
     }
 
@@ -136,6 +181,11 @@ final class PageModel: NSObject, ObservableObject, Identifiable, PKCanvasViewDel
         // PencilKit changed the strokes itself (drawing, or undoing a stroke), so the
         // selection's stroke indices may no longer match.
         if let count = selectionStrokeCount, count != canvas.drawing.strokes.count { clearSelection() }
+        let next = canvas.drawing
+        guard next != lastDrawing else { return }
+        let previous = PageSnapshot(drawing: lastDrawing, photos: photos, selection: selection)
+        undoManager.registerUndo(withTarget: self) { page in page.restore(previous) }
+        lastDrawing = next
         host?.pageDidEdit(self)
     }
 
@@ -151,10 +201,14 @@ final class PageModel: NSObject, ObservableObject, Identifiable, PKCanvasViewDel
     /// Every edit of ours goes through here, so it is one undo step in the shared history.
     /// The step remembers the selection too, so undoing a lasso move keeps it selected.
     private func replacePage(_ next: PageSnapshot) {
+        guard !hasUnreadableDrawing else { return }
+        let canvas = canvas
+        guard !hasUnreadableDrawing else { return }
         let previous = PageSnapshot(drawing: canvas.drawing, photos: photos, selection: selection)
-        canvas.undoManager?.registerUndo(withTarget: self) { page in page.restore(previous) }
+        undoManager.registerUndo(withTarget: self) { page in page.restore(previous) }
         suppressDrawingChange = true
         canvas.drawing = next.drawing
+        lastDrawing = next.drawing
         photos = next.photos
         suppressDrawingChange = false
         host?.pageDidEdit(self)
@@ -404,13 +458,19 @@ final class PageModel: NSObject, ObservableObject, Identifiable, PKCanvasViewDel
 }
 
 final class InkCanvasView: PKCanvasView {
-    private let sharedUndoManager: UndoManager
+    private let nativeUndoManager: UndoManager = {
+        let manager = UndoManager()
+        manager.levelsOfUndo = 1
+        return manager
+    }()
     private var preparedForFirstStroke = false
     private var preparationScheduled = false
 
-    /// Every page canvas of a notebook returns the notebook's undo manager, so PencilKit's
-    /// stroke undo and our own edits share one history.
-    override var undoManager: UndoManager? { sharedUndoManager }
+    /// PencilKit keeps its own internal undo registrations here. PageModel records drawing
+    /// snapshots in the notebook history, allowing canvases to be released.
+    override var undoManager: UndoManager? { nativeUndoManager }
+
+    func discardNativeUndo() { nativeUndoManager.removeAllActions() }
 
     /// The canvas becomes first responder to warm up for the first stroke. It never takes
     /// text, so it shows no keyboard: without this, UIKit brought up the software keyboard
@@ -418,10 +478,7 @@ final class InkCanvasView: PKCanvasView {
     private let noKeyboard = UIView(frame: .zero)
     override var inputView: UIView? { noKeyboard }
 
-    init(sharedUndoManager: UndoManager) {
-        self.sharedUndoManager = sharedUndoManager
-        super.init(frame: .zero)
-    }
+    init() { super.init(frame: .zero) }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 

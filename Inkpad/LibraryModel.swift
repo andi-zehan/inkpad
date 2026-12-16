@@ -123,7 +123,7 @@ final class LibraryModel: ObservableObject {
     /// Saves the open notebook and returns to the library.
     func closeNotebook() {
         guard let notebook = openNotebook else { return }
-        notebook.close()
+        guard notebook.close() else { return }
         lastSettings = notebook.settings
         if let id = openNotebookID {
             refreshSummary(id)

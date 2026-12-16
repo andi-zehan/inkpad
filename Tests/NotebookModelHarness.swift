@@ -1,0 +1,217 @@
+// Run with a booted iPad Simulator from the project root:
+// out=$(mktemp -d)/NotebookModelHarness && xcrun --sdk iphonesimulator swiftc -swift-version 6 -target "$(uname -m)-apple-ios17.0-simulator" -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" $(find Inkpad -name '*.swift' ! -name InkpadApp.swift) Tests/NotebookModelHarness.swift -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker Tests/HarnessInfo.plist -o "$out" && xcrun simctl spawn booted "$out"
+import UIKit
+import PencilKit
+
+@main
+enum NotebookModelHarness {
+    @MainActor
+    static func main() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? manager.removeItem(at: root) }
+        let store = try NotebookStore.create(in: root, name: "Test", orientation: .portrait, created: Date())
+
+        // Keep a second, readable page so the last-page rule cannot mask a deletion.
+        var manifest = try store.loadManifest()
+        let unreadable = UUID()
+        manifest.pages.append(unreadable)
+        try store.saveManifest(manifest)
+        let bytes = Data("invalid".utf8)
+        try bytes.write(to: store.pageURL(unreadable))
+        let book = NotebookModel(store: store)
+        precondition(book.pages[1].hasUnreadableDrawing)
+        book.deletePage(book.pages[1])
+        let after = try store.loadManifest()
+        let saved = try Data(contentsOf: store.pageURL(unreadable))
+        precondition(book.pages.count == 2 && after == manifest && saved == bytes)
+
+        // Block the page write with a directory, then remove it and retry closing.
+        book.errorMessage = nil
+        let id = book.currentPage.id
+        let bounds = CGRect(x: 0, y: 0, width: 20, height: 20)
+        let image = UIGraphicsImageRenderer(bounds: bounds).image { $0.fill(bounds) }
+        book.addPhoto(image, toPageID: id)
+        try manager.createDirectory(at: store.pageURL(id), withIntermediateDirectories: false)
+        let closed = book.close()
+        precondition(!closed && book.errorMessage != nil && book.undoManager.canUndo)
+        try manager.removeItem(at: store.pageURL(id))
+        let retried = book.close()
+        precondition(retried && book.errorMessage == nil)
+        let page = try store.loadPage(id)
+        precondition(page?.photos.count == 1)
+        book.addPhoto(image, toPageID: id)
+        precondition(book.currentPage.photos.count == 1, "Closed books ignore late imports")
+
+        // Simulate a delayed picker result after switching pages and reordering.
+        let reopened = NotebookModel(store: store)
+        let target = reopened.currentPage
+        reopened.addPage()
+        let visible = reopened.currentPage
+        reopened.tapEraser()
+        reopened.movePage(from: 0, to: 2)
+        reopened.addPhoto(image, toPageID: target.id)
+        precondition(target.photos.count == 2 && target.selection == nil)
+        precondition(reopened.currentPage === visible && visible.photos.isEmpty && reopened.mode == .eraser)
+        reopened.deletePage(target)
+        reopened.addPhoto(image, toPageID: target.id)
+        precondition(target.photos.count == 2 && visible.photos.isEmpty, "Deleted pages ignore late imports")
+        precondition(reopened.close())
+
+        try bytes.write(to: store.manifestURL)
+        let locked = NotebookModel(store: store)
+        precondition(locked.currentPage.hasUnreadableDrawing && locked.close())
+        checkInterruptedPaging()
+        try checkPageWindow(in: root, image: image)
+        print("PASS: unreadable page protection, failed close and retry, locked close, delayed photo imports")
+    }
+
+    @MainActor
+    static func checkPageWindow(in root: URL, image: UIImage) throws {
+        let store = try NotebookStore.create(in: root, name: "Window", orientation: .portrait, created: Date())
+        var manifest = try store.loadManifest()
+        manifest.pages = (0..<40).map { _ in UUID() }
+        try store.saveManifest(manifest)
+        let photo = PagePhoto(id: UUID(), image: image, frame: CGRect(x: 10, y: 10, width: 20, height: 20))
+        for id in manifest.pages {
+            try store.savePage(id, drawing: PKDrawing(), photos: [photo])
+        }
+        let book = NotebookModel(store: store)
+        let strip = PageStripView(pencilDelegate: book)
+        strip.frame = CGRect(x: 0, y: 0, width: 900, height: 1100)
+        precondition(book.pages.filter(\.isCanvasLoaded).count == 2)
+        func checkWindow(_ index: Int) {
+            book.showPage(index)
+            strip.update(pages: book.pages, current: index)
+            precondition(book.currentPage.photos.first?.id == photo.id)
+            for (i, page) in book.pages.enumerated() where abs(i - index) > 1 {
+                precondition(!page.isCanvasLoaded && page.photos.isEmpty, "Distant page retained at index \(i)")
+            }
+        }
+        // A single editor-level handler must survive canvas replacement. Simulate
+        // one tap per registered delegate, including the two-canvas end pages.
+        checkWindow(0)
+        let pencil = strip.interactions.compactMap { $0 as? UIPencilInteraction }.first!
+        let originalMode = book.mode
+        for i in [0, 15, 39, 0] {
+            checkWindow(i)
+            let views: [UIView] = [strip] + book.pages.compactMap(\.attachedCanvas)
+            let handlers = views.flatMap(\.interactions).compactMap { $0 as? UIPencilInteraction }
+                .filter { $0.delegate === book }
+            precondition(handlers.count == 1 && handlers[0] === pencil)
+            let previous = book.mode
+            for handler in handlers { book.pencilInteractionDidTap(handler) }
+            precondition(book.mode == (previous == .eraser ? originalMode : .eraser))
+        }
+        print("PASS: one Pencil eraser toggle per tap across page changes")
+        for i in book.pages.indices { checkWindow(i) }
+        checkWindow(0)
+        let distant = book.pages[25]
+        book.loadThumbnail(for: distant)
+        precondition(book.thumbnails.image(for: distant.id) != nil && !distant.isCanvasLoaded)
+        let pdf = try book.exportPDF()
+        let document = CGPDFDocument(CGDataProvider(data: pdf.data as CFData)!)
+        precondition(document?.numberOfPages == manifest.pages.count)
+        checkWindow(0)
+
+        book.undoManager.groupsByEvent = false
+        book.undoManager.beginUndoGrouping()
+        book.deletePage(distant)
+        book.undoManager.endUndoGrouping()
+        precondition(book.pages.count == 39)
+        book.undoManager.undo()
+        precondition(book.currentPage === distant && distant.photos.first?.id == photo.id)
+        precondition(book.saveNow())
+        checkWindow(0)
+        book.undoManager.beginUndoGrouping()
+        book.duplicatePage(distant)
+        book.undoManager.endUndoGrouping()
+        precondition(book.currentPage.photos.count == 1 && book.currentPage.photos[0].id != photo.id)
+        precondition(book.saveNow())
+        checkWindow(0)
+        book.undoManager.beginUndoGrouping()
+        book.addPhoto(image, toPageID: distant.id)
+        book.undoManager.endUndoGrouping()
+        // A failed save must pin the edited page even when it leaves the window.
+        let manager = FileManager.default
+        let url = store.pageURL(distant.id)
+        let backup = root.appendingPathComponent("original.page")
+        try manager.moveItem(at: url, to: backup)
+        try manager.createDirectory(at: url, withIntermediateDirectories: false)
+        precondition(!book.saveNow())
+        book.showPage(10)
+        precondition(distant.isCanvasLoaded && distant.photos.count == 2)
+        try manager.removeItem(at: url)
+        try manager.moveItem(at: backup, to: url)
+        precondition(book.saveNow())
+        precondition(!distant.isCanvasLoaded)
+        checkWindow(0)
+        let saved = try store.loadPage(distant.id)
+        precondition(saved?.photos.count == 2, "Late photo import preserved original content")
+        book.undoManager.undo()
+        precondition(book.saveNow())
+        let restored = try store.loadPage(distant.id)
+        precondition(restored?.photos.count == 1)
+
+        // Simulate PencilKit reporting a stroke, then evict its canvas before undo.
+        checkWindow(0)
+        let first = book.currentPage
+        let points = [10.0, 60.0].map { x in
+            PKStrokePoint(location: CGPoint(x: x, y: 30), timeOffset: x / 100,
+                          size: CGSize(width: 4, height: 4), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+        }
+        let stroke = PKStroke(ink: PKInk(.pen, color: .black),
+                              path: PKStrokePath(controlPoints: points, creationDate: Date()))
+        book.undoManager.beginUndoGrouping()
+        first.canvas.drawing = PKDrawing(strokes: [stroke])
+        first.canvasViewDrawingDidChange(first.canvas)
+        book.undoManager.endUndoGrouping()
+        precondition(book.saveNow())
+        checkWindow(20)
+        book.undoManager.undo()
+        precondition(first.drawing.strokes.isEmpty && book.saveNow())
+        checkWindow(21)
+        book.undoManager.redo()
+        precondition(first.drawing.strokes.count == 1 && book.saveNow())
+        checkWindow(0)
+        book.undoManager.beginUndoGrouping()
+        book.deletePage(first)
+        book.undoManager.endUndoGrouping()
+        precondition(!first.isCanvasLoaded, "Undo history must release the deleted canvas")
+        book.undoManager.undo()
+        precondition(book.currentPage === first && first.drawing.strokes.count == 1 && first.photos.count == 1)
+        precondition(book.close())
+
+        let corrupt = Data("invalid".utf8)
+        try corrupt.write(to: store.pageURL(distant.id))
+        let reopened = NotebookModel(store: store)
+        let unreadable = reopened.pages[25]
+        precondition(!unreadable.isCanvasLoaded)
+        reopened.deletePage(unreadable)
+        let bytes = try Data(contentsOf: store.pageURL(distant.id))
+        precondition(unreadable.hasUnreadableDrawing && bytes == corrupt && !reopened.canExport)
+        print("PASS: lazy pages, thumbnails, PDF, offscreen delete/undo, duplicate, photo import, unreadable content")
+    }
+
+    // Drive the same callbacks used when a Pencil lands or a contact becomes a palm.
+    @MainActor
+    static func checkInterruptedPaging() {
+        let strip = PageStripView(frame: CGRect(x: 0, y: 0, width: 900, height: 1100))
+        let undo = UndoManager()
+        let pages = (0..<2).map { _ in PageModel(size: PageSize.a4Portrait, undoManager: undo) }
+        strip.update(pages: pages, current: 0)
+        let pager = strip.subviews.compactMap { $0 as? PagerScrollView }.first!
+        let observer = strip.gestureRecognizers!.compactMap { $0 as? StripTouchObserver }.first!
+        var shown = 0
+        strip.onCurrentPageChange = { shown = $0 }
+        for pencil in [true, false] {
+            strip.scrollViewWillBeginDragging(pager)
+            pager.contentOffset.x = 600
+            strip.scrollViewDidScroll(pager)
+            precondition(shown == 1)
+            observer.onNavigationBlocked?(pencil)
+            precondition(shown == 0 && pager.contentOffset.x == 0 && strip.currentIndex == 0)
+        }
+        print("PASS: Pencil and palm cancellation callbacks restore the original page after crossing halfway")
+    }
+}
