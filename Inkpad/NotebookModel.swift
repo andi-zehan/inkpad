@@ -61,15 +61,14 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
     var returnToWritingAfterErase: Bool { settings.returnToWritingAfterErase }
     var usesCustomClassicEraser: Bool { settings.eraserKind == .classic && settings.classicWidthIndex == 2 }
 
-    override init() {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let library = LibraryStore(root: support.appendingPathComponent("Notebooks", isDirectory: true),
-                                   legacyDrawingURL: support.appendingPathComponent("drawing.pkdrawing"))
+    /// Opens a notebook package. If it can't be read, shows one locked page and never saves,
+    /// so nothing replaces what is on disk. `settings` carries the tool over from the last notebook.
+    init(store: NotebookStore, settings: ToolSettings? = nil) {
         super.init()
-        settings.returnToWritingAfterErase = UserDefaults.standard.object(forKey: returnAfterEraseKey) as? Bool ?? true
+        if let settings { self.settings = settings }
+        self.settings.returnToWritingAfterErase = UserDefaults.standard.object(forKey: returnAfterEraseKey) as? Bool ?? true
 
         do {
-            let store = try library.openFirstNotebook()
             var manifest = try store.loadManifest()
             if manifest.pages.isEmpty {
                 manifest.pages = [UUID()]
@@ -83,7 +82,6 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
                 return page
             }
         } catch {
-            // Show one locked page and never save, so nothing replaces what is on disk.
             let page = PageModel(size: PageSize.a4Portrait, undoManager: undoManager)
             attach(page)
             page.markUnreadable()
@@ -92,6 +90,13 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
         }
         for page in pages { page.activate() }
         updateUndoState()
+    }
+
+    /// Saves and lets go of the history before the notebook is closed.
+    func close() {
+        openStrip = nil
+        saveNow()
+        undoManager.removeAllActions()
     }
 
     private func attach(_ page: PageModel) {

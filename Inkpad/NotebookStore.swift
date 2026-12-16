@@ -35,12 +35,210 @@ struct NotebookManifest: Codable, Equatable {
     var pageSize: CGSize { CGSize(width: pageWidth, height: pageHeight) }
 }
 
-/// `library.json`: the notebooks and their order. Folders come with the library screen.
+/// `library.json`: folders and the order of their contents. Notebook names live in each
+/// notebook's own `notebook.json`; folder names live here.
 struct LibraryManifest: Codable, Equatable {
-    static let currentVersion = 1
+    static let currentVersion = 2
 
     var version: Int
-    var notebooks: [UUID]
+    var items: [LibraryItem]
+
+    init(version: Int = currentVersion, items: [LibraryItem]) {
+        self.version = version
+        self.items = items
+    }
+
+    private enum CodingKeys: String, CodingKey { case version, items, notebooks }
+
+    /// Reads version 2, and version 1 (`{version, notebooks: [id]}`, no folders) as a library
+    /// with every notebook at the top. Newer versions are refused.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = try container.decode(Int.self, forKey: .version)
+        switch version {
+        case 1: items = try container.decode([UUID].self, forKey: .notebooks).map(LibraryItem.notebook)
+        case Self.currentVersion: items = try container.decode([LibraryItem].self, forKey: .items)
+        default: throw NotebookStoreError.unsupportedVersion(file: "library.json", version: version)
+        }
+    }
+
+    /// Always writes the current version.
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(Self.currentVersion, forKey: .version)
+        try container.encode(items, forKey: .items)
+    }
+
+    // MARK: Tree
+
+    /// The contents of a folder, or of the top level for nil.
+    func items(in folder: UUID?) -> [LibraryItem] {
+        guard let folder else { return items }
+        return self.folder(folder)?.items ?? []
+    }
+
+    func folder(_ id: UUID) -> LibraryFolder? {
+        Self.find(id, in: items).flatMap { if case .folder(let folder) = $0 { folder } else { nil } }
+    }
+
+    /// The folder holding an item, nil for the top level.
+    func parent(of id: UUID) -> UUID? {
+        func search(_ items: [LibraryItem], parent: UUID?) -> UUID?? {
+            for item in items {
+                if item.id == id { return .some(parent) }
+                if case .folder(let folder) = item, let found = search(folder.items, parent: folder.id) { return found }
+            }
+            return nil
+        }
+        return search(items, parent: nil) ?? nil
+    }
+
+    /// Every notebook in the library, in folders or not.
+    var notebookIDs: [UUID] { items.flatMap(\.notebookIDs) }
+
+    /// Every folder with its depth, top-down in display order.
+    var allFolders: [(folder: LibraryFolder, depth: Int)] {
+        func walk(_ items: [LibraryItem], depth: Int) -> [(folder: LibraryFolder, depth: Int)] {
+            items.flatMap { item -> [(folder: LibraryFolder, depth: Int)] in
+                guard case .folder(let folder) = item else { return [] }
+                return [(folder, depth)] + walk(folder.items, depth: depth + 1)
+            }
+        }
+        return walk(items, depth: 0)
+    }
+
+    /// Appends an item to a folder (or the top level). False if the folder doesn't exist.
+    @discardableResult
+    mutating func insert(_ item: LibraryItem, into folder: UUID?) -> Bool {
+        guard let folder else { items.append(item); return true }
+        return Self.edit(folder, in: &items) { $0.items.append(item) }
+    }
+
+    /// Takes an item (and everything in it) out of the library.
+    @discardableResult
+    mutating func remove(_ id: UUID) -> LibraryItem? { Self.remove(id, from: &items) }
+
+    @discardableResult
+    mutating func renameFolder(_ id: UUID, to name: String) -> Bool {
+        Self.edit(id, in: &items) { $0.name = name }
+    }
+
+    /// Whether an item can move into a folder: not into itself or a folder inside it.
+    func canMove(_ id: UUID, to destination: UUID?) -> Bool {
+        guard let item = Self.find(id, in: items) else { return false }
+        guard let destination else { return true }
+        guard folder(destination) != nil else { return false }
+        return Self.find(destination, in: [item]) == nil
+    }
+
+    /// Moves an item to the end of a folder (or the top level).
+    @discardableResult
+    mutating func move(_ id: UUID, to destination: UUID?) -> Bool {
+        guard canMove(id, to: destination), let item = remove(id) else { return false }
+        return insert(item, into: destination)
+    }
+
+    private static func find(_ id: UUID, in items: [LibraryItem]) -> LibraryItem? {
+        for item in items {
+            if item.id == id { return item }
+            if case .folder(let folder) = item, let found = find(id, in: folder.items) { return found }
+        }
+        return nil
+    }
+
+    private static func remove(_ id: UUID, from items: inout [LibraryItem]) -> LibraryItem? {
+        if let index = items.firstIndex(where: { $0.id == id }) { return items.remove(at: index) }
+        for index in items.indices {
+            guard case .folder(var folder) = items[index] else { continue }
+            if let removed = remove(id, from: &folder.items) {
+                items[index] = .folder(folder)
+                return removed
+            }
+        }
+        return nil
+    }
+
+    private static func edit(_ id: UUID, in items: inout [LibraryItem], _ change: (inout LibraryFolder) -> Void) -> Bool {
+        for index in items.indices {
+            guard case .folder(var folder) = items[index] else { continue }
+            if folder.id == id {
+                change(&folder)
+                items[index] = .folder(folder)
+                return true
+            }
+            if edit(id, in: &folder.items, change) {
+                items[index] = .folder(folder)
+                return true
+            }
+        }
+        return false
+    }
+}
+
+struct LibraryFolder: Codable, Equatable {
+    var id: UUID
+    var name: String
+    var created: Date
+    var items: [LibraryItem]
+}
+
+/// An entry in the library: a notebook (named in its own package) or a folder.
+enum LibraryItem: Codable, Equatable, Identifiable {
+    case notebook(UUID)
+    case folder(LibraryFolder)
+
+    var id: UUID {
+        switch self {
+        case .notebook(let id): id
+        case .folder(let folder): folder.id
+        }
+    }
+
+    var notebookIDs: [UUID] {
+        switch self {
+        case .notebook(let id): [id]
+        case .folder(let folder): folder.items.flatMap(\.notebookIDs)
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey { case kind, id, name, created, items }
+    private enum Kind: String, Codable { case notebook, folder }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let id = try container.decode(UUID.self, forKey: .id)
+        switch try container.decode(Kind.self, forKey: .kind) {
+        case .notebook: self = .notebook(id)
+        case .folder:
+            self = .folder(LibraryFolder(id: id, name: try container.decode(String.self, forKey: .name),
+                                         created: try container.decode(Date.self, forKey: .created),
+                                         items: try container.decode([LibraryItem].self, forKey: .items)))
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        switch self {
+        case .notebook: try container.encode(Kind.notebook, forKey: .kind)
+        case .folder(let folder):
+            try container.encode(Kind.folder, forKey: .kind)
+            try container.encode(folder.name, forKey: .name)
+            try container.encode(folder.created, forKey: .created)
+            try container.encode(folder.items, forKey: .items)
+        }
+    }
+}
+
+/// What the library shows for a notebook, read from its package.
+struct NotebookSummary: Equatable {
+    var id: UUID
+    var name: String
+    var pageSize: CGSize
+    var pageCount: Int
+    var firstPage: UUID?
+    /// The newest of the notebook's files: a saved page, or a change to its page order or name.
+    var modified: Date
 }
 
 enum NotebookStoreError: LocalizedError {
@@ -134,6 +332,23 @@ struct NotebookStore {
         try png.write(to: thumbnailURL(id), options: .atomic)
     }
 
+    /// Renames the notebook. Only notebook.json changes.
+    func rename(to name: String) throws {
+        var manifest = try loadManifest()
+        manifest.name = name
+        try saveManifest(manifest)
+    }
+
+    func summary() throws -> NotebookSummary {
+        let manifest = try loadManifest()
+        let manager = FileManager.default
+        func date(_ url: URL) -> Date? { (try? manager.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date }
+        let pageDates = manifest.pages.compactMap { date(pageURL($0)) }
+        let modified = (pageDates + [date(manifestURL), manifest.created].compactMap { $0 }).max() ?? manifest.created
+        return NotebookSummary(id: manifest.id, name: manifest.name, pageSize: manifest.pageSize,
+                               pageCount: manifest.pages.count, firstPage: manifest.pages.first, modified: modified)
+    }
+
     /// Builds a complete package in a temporary folder and moves it into place, so a
     /// half-written notebook never appears. `firstPage` is copied byte for byte.
     static func create(in root: URL, name: String, orientation: PageOrientation, created: Date,
@@ -161,6 +376,9 @@ struct NotebookStore {
 }
 
 /// The `Notebooks` folder: `library.json` plus one package per notebook.
+///
+/// Every change goes through a method that takes the library manifest `inout` and writes
+/// it; on a throw the caller's manifest is left as it was.
 struct LibraryStore {
     let root: URL
     /// The single drawing from before notebooks. Migrated once, then left in place untouched.
@@ -168,17 +386,16 @@ struct LibraryStore {
 
     var manifestURL: URL { root.appendingPathComponent("library.json") }
 
+    private static let deletingPrefix = ".deleting-"
+
     func notebookStore(_ id: UUID) -> NotebookStore {
         NotebookStore(url: root.appendingPathComponent("\(id.uuidString).\(NotebookStore.packageExtension)", isDirectory: true))
     }
 
+    /// Nil when there is no `library.json` yet. Throws for an unreadable or newer one.
     func loadManifest() throws -> LibraryManifest? {
         guard FileManager.default.fileExists(atPath: manifestURL.path) else { return nil }
-        let manifest = try JSONFile.read(LibraryManifest.self, from: manifestURL)
-        guard manifest.version == LibraryManifest.currentVersion else {
-            throw NotebookStoreError.unsupportedVersion(file: "library.json", version: manifest.version)
-        }
-        return manifest
+        return try JSONFile.read(LibraryManifest.self, from: manifestURL)
     }
 
     func saveManifest(_ manifest: LibraryManifest) throws {
@@ -186,23 +403,113 @@ struct LibraryStore {
         try JSONFile.write(manifest, to: manifestURL)
     }
 
-    /// The notebook to show at launch: the first one in the library. On the first launch
-    /// with notebooks, the old single drawing becomes page 1 of a notebook named after the
-    /// date; with no old drawing, an empty notebook is created. `library.json` is written
-    /// last, so an interrupted first launch simply migrates again.
-    func openFirstNotebook(now: Date = Date()) throws -> NotebookStore {
-        if var library = try loadManifest() {
-            if let first = library.notebooks.first { return notebookStore(first) }
-            let created = try NotebookStore.create(in: root, name: "Untitled", orientation: .portrait, created: now)
-            library.notebooks.append(try created.loadManifest().id)
-            try saveManifest(library)
-            return created
+    /// Opens the library, setting it up on the first launch.
+    ///
+    /// The first launch migrates the old single drawing into page 1 of a notebook named after
+    /// the date, or creates an empty "Untitled" notebook; `migrated` is that notebook.
+    /// `library.json` is written last, so an interrupted first launch simply migrates again.
+    ///
+    /// Later launches finish interrupted deletes, list notebook packages that the library
+    /// lost track of (a crash while creating one) at the top level, and drop entries whose
+    /// package is gone. A version 1 library is rewritten as version 2.
+    func open(now: Date = Date()) throws -> (manifest: LibraryManifest, migrated: UUID?) {
+        guard var manifest = try loadManifest() else {
+            let hasLegacy = FileManager.default.fileExists(atPath: legacyDrawingURL.path)
+            let name = hasLegacy ? now.formatted(date: .abbreviated, time: .omitted) : "Untitled"
+            let created = try NotebookStore.create(in: root, name: name, orientation: .portrait, created: now,
+                                                   firstPage: hasLegacy ? legacyDrawingURL : nil)
+            let id = try created.loadManifest().id
+            let manifest = LibraryManifest(items: [.notebook(id)])
+            try saveManifest(manifest)
+            return (manifest, id)
         }
-        let hasLegacy = FileManager.default.fileExists(atPath: legacyDrawingURL.path)
-        let name = hasLegacy ? now.formatted(date: .abbreviated, time: .omitted) : "Untitled"
-        let created = try NotebookStore.create(in: root, name: name, orientation: .portrait, created: now,
-                                               firstPage: hasLegacy ? legacyDrawingURL : nil)
-        try saveManifest(LibraryManifest(version: LibraryManifest.currentVersion, notebooks: [try created.loadManifest().id]))
-        return created
+        let original = manifest
+        let manager = FileManager.default
+        let names = (try? manager.contentsOfDirectory(atPath: root.path)) ?? []
+        for name in names where name.hasPrefix(Self.deletingPrefix) {
+            try? manager.removeItem(at: root.appendingPathComponent(name))
+        }
+        let onDisk = Set(names.compactMap { name -> UUID? in
+            guard name.hasSuffix(".\(NotebookStore.packageExtension)") else { return nil }
+            return UUID(uuidString: String(name.dropLast(NotebookStore.packageExtension.count + 1)))
+        })
+        let listed = manifest.notebookIDs
+        for id in listed where !onDisk.contains(id) { manifest.remove(id) }
+        for id in onDisk.subtracting(listed).sorted(by: { $0.uuidString < $1.uuidString }) {
+            manifest.insert(.notebook(id), into: nil)
+        }
+        if manifest != original || original.version != LibraryManifest.currentVersion {
+            try saveManifest(manifest)
+        }
+        return (manifest, nil)
+    }
+
+    /// Creates an empty notebook at the end of a folder (or the top level).
+    func createNotebook(name: String, orientation: PageOrientation, in folder: UUID?,
+                        library manifest: inout LibraryManifest, now: Date = Date()) throws -> UUID {
+        let created = try NotebookStore.create(in: root, name: name, orientation: orientation, created: now)
+        let id = try created.loadManifest().id
+        var changed = manifest
+        // If the folder vanished meanwhile, the notebook goes to the top level.
+        if !changed.insert(.notebook(id), into: folder) { changed.insert(.notebook(id), into: nil) }
+        do {
+            try saveManifest(changed)
+        } catch {
+            try? FileManager.default.removeItem(at: created.url)
+            throw error
+        }
+        manifest = changed
+        return id
+    }
+
+    func createFolder(name: String, in folder: UUID?, library manifest: inout LibraryManifest,
+                      now: Date = Date()) throws -> UUID {
+        // Whole seconds, as library.json stores them.
+        let created = Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.down))
+        let new = LibraryFolder(id: UUID(), name: name, created: created, items: [])
+        var changed = manifest
+        if !changed.insert(.folder(new), into: folder) { changed.insert(.folder(new), into: nil) }
+        try saveManifest(changed)
+        manifest = changed
+        return new.id
+    }
+
+    func renameFolder(_ id: UUID, to name: String, library manifest: inout LibraryManifest) throws {
+        var changed = manifest
+        guard changed.renameFolder(id, to: name) else { return }
+        try saveManifest(changed)
+        manifest = changed
+    }
+
+    func move(_ id: UUID, to destination: UUID?, library manifest: inout LibraryManifest) throws {
+        var changed = manifest
+        guard changed.move(id, to: destination) else { return }
+        try saveManifest(changed)
+        manifest = changed
+    }
+
+    /// Deletes a notebook, or a folder with everything in it. Packages are first renamed out
+    /// of the way, so a crash midway never brings a deleted notebook back; the next launch
+    /// finishes removing them.
+    func delete(_ id: UUID, library manifest: inout LibraryManifest) throws {
+        var changed = manifest
+        guard let item = changed.remove(id) else { return }
+        let manager = FileManager.default
+        var parked: [(from: URL, to: URL)] = []
+        do {
+            for notebook in item.notebookIDs {
+                let package = notebookStore(notebook).url
+                guard manager.fileExists(atPath: package.path) else { continue }
+                let aside = root.appendingPathComponent("\(Self.deletingPrefix)\(notebook.uuidString)", isDirectory: true)
+                try manager.moveItem(at: package, to: aside)
+                parked.append((package, aside))
+            }
+            try saveManifest(changed)
+        } catch {
+            for move in parked { try? manager.moveItem(at: move.to, to: move.from) }
+            throw error
+        }
+        manifest = changed
+        for move in parked { try? manager.removeItem(at: move.to) }
     }
 }

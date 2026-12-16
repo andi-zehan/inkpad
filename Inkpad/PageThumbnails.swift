@@ -17,15 +17,18 @@ final class PageThumbnails: ObservableObject {
 
     func remove(_ id: UUID) { images[id] = nil }
 
-    /// Paper, grid, photos, then ink, like the page on screen.
     static func render(_ page: PageModel) -> UIImage {
-        let scale = pixelWidth / page.size.width
-        let size = CGSize(width: pixelWidth, height: (page.size.height * scale).rounded())
+        render(pageSize: page.size, drawing: page.drawing, photos: page.photos)
+    }
+
+    /// Paper, grid, photos, then ink, like the page on screen.
+    static func render(pageSize: CGSize, drawing: PKDrawing, photos: [PagePhoto]) -> UIImage {
+        let scale = pixelWidth / pageSize.width
+        let size = CGSize(width: pixelWidth, height: (pageSize.height * scale).rounded())
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
-        let drawing = page.drawing
-        let bounds = CGRect(origin: .zero, size: page.size)
+        let bounds = CGRect(origin: .zero, size: pageSize)
         return UIGraphicsImageRenderer(size: size, format: format).image { context in
             let cg = context.cgContext
             PageView.paper.setFill()
@@ -40,7 +43,7 @@ final class PageThumbnails: ObservableObject {
             while y < bounds.height { cg.move(to: CGPoint(x: 0, y: y)); cg.addLine(to: CGPoint(x: bounds.width, y: y)); y += PageView.gridSpacing }
             cg.strokePath()
 
-            for photo in page.photos { photo.image.draw(in: photo.frame) }
+            for photo in photos { photo.image.draw(in: photo.frame) }
             if !drawing.strokes.isEmpty {
                 drawing.image(from: bounds, scale: scale).draw(in: bounds)
             }

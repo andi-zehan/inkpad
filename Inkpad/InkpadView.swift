@@ -4,15 +4,17 @@ import SwiftUI
 
 struct InkpadView: View {
     @ObservedObject var notebook: NotebookModel
+    let onClose: () -> Void
 
     var body: some View {
-        NotebookEditorView(notebook: notebook, page: notebook.currentPage)
+        NotebookEditorView(notebook: notebook, page: notebook.currentPage, onClose: onClose)
     }
 }
 
 private struct NotebookEditorView: View {
     @ObservedObject var notebook: NotebookModel
     @ObservedObject var page: PageModel
+    let onClose: () -> Void
     @StateObject private var editor = EditorState()
     @Namespace private var glassNamespace
 
@@ -46,19 +48,21 @@ private struct NotebookEditorView: View {
             GlassGroup(spacing: 8) {
                 VStack(spacing: 8) {
                     toolbar
-                    if let strip = notebook.openStrip { optionStrip(strip) }
-                    if notebook.mode == .lasso && notebook.openStrip != .clearPage { selectionBar }
-                    if editor.awaitingPastePoint && notebook.openStrip != .clearPage { Text("Tap where you want to paste with Apple Pencil")
-                        .font(.system(size: 13, weight: .medium))
-                        .padding(9)
-                        .panelBackground(Capsule(), id: "paste", in: glassNamespace) }
+                    Group {
+                        if let strip = notebook.openStrip { optionStrip(strip) }
+                        if notebook.mode == .lasso && notebook.openStrip != .clearPage { selectionBar }
+                        if editor.awaitingPastePoint && notebook.openStrip != .clearPage { Text("Tap where you want to paste with Apple Pencil")
+                            .font(.system(size: 13, weight: .medium))
+                            .padding(9)
+                            .panelBackground(Capsule(), id: "paste", in: glassNamespace) }
+                    }
+                    .disabled(page.hasUnreadableDrawing)
                 }
             }
                 // Animating these lets the glass strips flow out of the toolbar and back.
                 .animation(.smooth(duration: 0.35), value: notebook.openStrip)
                 .animation(.smooth(duration: 0.35), value: notebook.mode == .lasso)
                 .animation(.smooth(duration: 0.35), value: editor.awaitingPastePoint)
-                .disabled(page.hasUnreadableDrawing)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 8)
                 .padding(.top, 8)
@@ -96,74 +100,82 @@ private struct NotebookEditorView: View {
 
     private func toolbarContent(compact: Bool) -> some View {
         HStack(spacing: compact ? 0 : 5) {
-            toolButton("Pages", symbol: "sidebar.leading", selected: editor.showsSidebar) {
-                notebook.openStrip = nil
-                editor.showsSidebar.toggle()
-            }
-            if !compact { divider }
+            // Always available, so a notebook that can't be opened can still be left.
+            toolButton("Library", symbol: "square.grid.2x2", selected: false) { onClose() }
+            Group { toolbarTools(compact: compact) }
+                .disabled(page.hasUnreadableDrawing)
+        }
+    }
 
-            Button {
-                notebook.tapWritingTool()
-            } label: {
-                writingIcon(notebook.writingTool)
-                    .frame(width: 44, height: 44)
-                    .foregroundStyle(notebook.mode == .writing(notebook.writingTool) ? .white : .primary)
-                    .background(notebook.mode == .writing(notebook.writingTool) ? Color(red: 0.13, green: 0.20, blue: 0.30) : .clear, in: RoundedRectangle(cornerRadius: 12))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(notebook.writingTool.name), tool options")
-            .accessibilityAddTraits(notebook.mode == .writing(notebook.writingTool) ? .isSelected : [])
+    @ViewBuilder
+    private func toolbarTools(compact: Bool) -> some View {
+        toolButton("Pages", symbol: "sidebar.leading", selected: editor.showsSidebar) {
+            notebook.openStrip = nil
+            editor.showsSidebar.toggle()
+        }
+        if !compact { divider }
 
-            toolButton("Eraser options", symbol: notebook.settings.eraserKind == .deleteLine ? "eraser.line.dashed" : "eraser", selected: notebook.mode == .eraser) {
-                notebook.tapEraser()
-            }
-            toolButton("Lasso selection", symbol: "lasso", selected: notebook.mode == .lasso) { notebook.selectLasso() }
-            PhotosPicker(selection: $editor.pickedPhoto, matching: .images) {
-                Image(systemName: "photo.badge.plus").font(.system(size: 18, weight: .medium)).frame(width: 44, height: 44)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Insert photo")
+        Button {
+            notebook.tapWritingTool()
+        } label: {
+            writingIcon(notebook.writingTool)
+                .frame(width: 44, height: 44)
+                .foregroundStyle(notebook.mode == .writing(notebook.writingTool) ? .white : .primary)
+                .background(notebook.mode == .writing(notebook.writingTool) ? Color(red: 0.13, green: 0.20, blue: 0.30) : .clear, in: RoundedRectangle(cornerRadius: 12))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(notebook.writingTool.name), tool options")
+        .accessibilityAddTraits(notebook.mode == .writing(notebook.writingTool) ? .isSelected : [])
 
-            if !compact { divider }
+        toolButton("Eraser options", symbol: notebook.settings.eraserKind == .deleteLine ? "eraser.line.dashed" : "eraser", selected: notebook.mode == .eraser) {
+            notebook.tapEraser()
+        }
+        toolButton("Lasso selection", symbol: "lasso", selected: notebook.mode == .lasso) { notebook.selectLasso() }
+        PhotosPicker(selection: $editor.pickedPhoto, matching: .images) {
+            Image(systemName: "photo.badge.plus").font(.system(size: 18, weight: .medium)).frame(width: 44, height: 44)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Insert photo")
 
-            Button { notebook.toggleStrip(.colors) } label: {
-                ColorSwatch(color: Color(uiColor: notebook.writingSelection.color.uiColor(for: notebook.writingTool)), size: 22)
-                    .frame(width: 44, height: 44)
-                    .opacity(colorAvailable ? 1 : 0.58)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!colorAvailable)
-            .overlay { if !colorAvailable { UnavailableSlash().allowsHitTesting(false) } }
-            .accessibilityLabel("\(notebook.writingSelection.color.name) ink, color options")
-            .accessibilityValue(colorAvailable ? "Available" : "Unavailable")
-            widthButton(index: selectedWidthIndex)
+        if !compact { divider }
 
-            if !compact { divider }
+        Button { notebook.toggleStrip(.colors) } label: {
+            ColorSwatch(color: Color(uiColor: notebook.writingSelection.color.uiColor(for: notebook.writingTool)), size: 22)
+                .frame(width: 44, height: 44)
+                .opacity(colorAvailable ? 1 : 0.58)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!colorAvailable)
+        .overlay { if !colorAvailable { UnavailableSlash().allowsHitTesting(false) } }
+        .accessibilityLabel("\(notebook.writingSelection.color.name) ink, color options")
+        .accessibilityValue(colorAvailable ? "Available" : "Unavailable")
+        widthButton(index: selectedWidthIndex)
 
-            if compact {
-                Menu {
-                    Button("Undo", systemImage: "arrow.uturn.backward") { notebook.undo() }
-                        .disabled(!notebook.canUndo)
-                    Button("Redo", systemImage: "arrow.uturn.forward") { notebook.redo() }
-                        .disabled(!notebook.canRedo)
-                    Button("Clear Page", systemImage: "trash", role: .destructive) { notebook.toggleStrip(.clearPage) }
-                        .disabled(!page.canClear)
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 18, weight: .medium))
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("More page actions")
-            } else {
-                toolButton("Undo", symbol: "arrow.uturn.backward", selected: false) { notebook.undo() }
+        if !compact { divider }
+
+        if compact {
+            Menu {
+                Button("Undo", systemImage: "arrow.uturn.backward") { notebook.undo() }
                     .disabled(!notebook.canUndo)
-                toolButton("Redo", symbol: "arrow.uturn.forward", selected: false) { notebook.redo() }
+                Button("Redo", systemImage: "arrow.uturn.forward") { notebook.redo() }
                     .disabled(!notebook.canRedo)
-                toolButton("Clear Page", symbol: "trash", selected: notebook.openStrip == .clearPage) { notebook.toggleStrip(.clearPage) }
+                Button("Clear Page", systemImage: "trash", role: .destructive) { notebook.toggleStrip(.clearPage) }
                     .disabled(!page.canClear)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 18, weight: .medium))
+                    .frame(width: 44, height: 44)
             }
+            .accessibilityLabel("More page actions")
+        } else {
+            toolButton("Undo", symbol: "arrow.uturn.backward", selected: false) { notebook.undo() }
+                .disabled(!notebook.canUndo)
+            toolButton("Redo", symbol: "arrow.uturn.forward", selected: false) { notebook.redo() }
+                .disabled(!notebook.canRedo)
+            toolButton("Clear Page", symbol: "trash", selected: notebook.openStrip == .clearPage) { notebook.toggleStrip(.clearPage) }
+                .disabled(!page.canClear)
         }
     }
 

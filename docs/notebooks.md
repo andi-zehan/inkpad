@@ -1,6 +1,6 @@
 # Notebooks: paged canvas design note
 
-Status: design agreed; phases 1 (zoom test), 2 (model split), 3 (notebook storage) and 4 (paging and gestures) done (2026-12-16). Phase 4 still needs a check on a real iPad (see its entry under Phases).
+Status: design agreed; phases 1 (zoom test), 2 (model split), 3 (notebook storage), 4 (paging and gestures), 5 (thumbnail sidebar) and 6 (library) done (2026-12-16). Phase 4 still needs a check on a real iPad (see its entry under Phases). Next: phase 7, PDF export.
 
 ## Goal
 
@@ -29,6 +29,9 @@ An infinite canvas was considered and **parked**. It's harder to build (an area 
 | Navigator | Thumbnail sidebar, opened from a toolbar button only (no edge swipe). |
 | Sidebar actions | Reorder by dragging, delete, duplicate, insert a page in between. |
 | Library | Several notebooks with folders, laid out like Files. Each cover shows the notebook's first page. |
+| Launch | Reopens the notebook that was open when Inkpad quit; if the library was showing, opens the library. The first launch opens the migrated notebook. |
+| Library order | Items keep the order stored in `library.json`; new and moved items go to the end. Folders can hold folders. |
+| Deleting | Notebooks and folders (with everything in them) can be deleted after a confirmation. Not undoable. |
 | Names | Notebooks and folders have names. Defaults are "Untitled" or the date for notebooks and "New Folder" for folders. Rename by long-press, then Rename. |
 | Input | **The Pencil edits, fingers navigate.** "Move page" mode is removed. |
 | Paper | The existing grid only, drawn inside each page and scaling with zoom. Other paper styles later. |
@@ -147,7 +150,9 @@ Notebooks/
 
 As built in phase 3 (`Inkpad/NotebookStore.swift`):
 
-- `library.json` is `{version, notebooks: [id]}` for now; folders arrive with the library screen (phase 6) as version 2. The app opens the first notebook listed.
+- `library.json` was `{version: 1, notebooks: [id]}` in phase 3. Since phase 6 it is version 2: `{version, items}`, where each item is `{kind: "notebook", id}` or `{kind: "folder", id, name, created, items}`. A version 1 file is read and rewritten as version 2.
+- On every launch the library is repaired: packages not listed (a crash while creating one) are added at the top level, entries whose package is gone are dropped, and leftover `.deleting-<id>` folders are removed.
+- Deleting renames each package to `.deleting-<id>` first, then saves `library.json`, then removes the folders, so a crash never brings a deleted notebook back.
 - `notebook.json` holds `version`, `id`, `name`, `orientation`, `pageWidth`, `pageHeight`, `pages` (order) and `created`. No modified date: saving a page never rewrites it. The library can use page file dates instead.
 - A page has no file until it is first saved. New notebooks are built in a `.creating-<id>` folder and moved into place.
 - Unreadable files, or a newer `version`, are reported and never overwritten: the notebook opens as one locked page and nothing saves. An unreadable page is locked on its own.
@@ -165,7 +170,7 @@ As built in phase 3 (`Inkpad/NotebookStore.swift`):
 3. **Notebook storage. Done.** The notebook package format, saving per page, migrating the existing drawing, fixing A4 page coordinates.
 4. **Paging and gestures. Done; to check on a real iPad:** palm filter thresholds (`StripTouchObserver.palmRadius`, `pencilGrace`; strengthened once to 60 pt and 0.5 s), accidental page turns while writing, and undoing a stroke on another page (PencilKit's undo on a canvas that isn't live). Sideways paging, one-finger navigation with palm filters, pinch to zoom, resetting to fit on page change, swipe-and-hold "+", the shared undo history across pages. Remove "Move page" mode. Draw the grid per page.
 5. **Thumbnail sidebar. Built (2026-12-16).** A floating panel on the leading edge (`Inkpad/PageSidebar.swift`), opened by the **Pages** toolbar button. Tap a thumbnail to go there; drag to reorder; long-press for New Page Before, New Page After, Duplicate and Delete (off for the last page); Add Page at the end. Every action is an undo step, and the page on screen stays on screen when pages move. The panel floats over the pages rather than pushing them aside. Cached thumbnails, toolbar button, reorder, delete, duplicate, insert.
-6. **Library.** Files-style grid of folders and notebooks with first-page covers, names and renaming, creating a notebook (choose portrait or landscape), moving between folders.
+6. **Library. Built (2026-12-16).** `Inkpad/LibraryView.swift` and `Inkpad/LibraryModel.swift`. A Files-style grid of folders and notebooks; each notebook shows its first-page thumbnail as the cover (rendered from the page and cached in `thumbs/` if missing), its name and when it last changed. **New Notebook** asks for a name (default: today's date) and portrait or landscape (the last choice is remembered), then opens the notebook. **New Folder** asks for a name (default "New Folder"). Long-press for Rename, Move (a list of all folders) and Delete. The **Library** button at the leading end of the editor's toolbar saves and closes the notebook and returns to the folder it was opened from. It stays enabled on a page that couldn't be opened. The tool and its settings carry over from one notebook to the next. An unreadable `library.json` shows "Library Unavailable" and nothing is written.
 7. **PDF export.**
 
 ## Later / parked

@@ -10,6 +10,7 @@ final class PageStripUITests: XCTestCase {
         continueAfterFailure = false
         app = XCUIApplication()
         app.launch()
+        app.openNotebookIfNeeded()
         XCTAssertTrue(strip.waitForExistence(timeout: 10))
     }
 
@@ -85,6 +86,7 @@ final class PageSidebarUITests: XCTestCase {
         continueAfterFailure = false
         app = XCUIApplication()
         app.launch()
+        app.openNotebookIfNeeded()
         XCTAssertTrue(strip.waitForExistence(timeout: 10))
         app.buttons["Pages"].tap()
         XCTAssertTrue(thumbnails.firstMatch.waitForExistence(timeout: 5))
@@ -164,6 +166,7 @@ final class RotationUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launch()
+        app.openNotebookIfNeeded()
         let strip = app.otherElements["pageStrip"]
         XCTAssertTrue(strip.waitForExistence(timeout: 10))
         strip.swipeLeft()
@@ -187,6 +190,35 @@ final class RotationUITests: XCTestCase {
     }
 }
 
-private extension XCTAttachment {
+extension XCUIApplication {
+    /// Inkpad reopens the last notebook, or shows the library if none was open.
+    /// Opens the first notebook at the top of the library, creating one if there is none.
+    func openNotebookIfNeeded() {
+        let strip = otherElements["pageStrip"]
+        let library = navigationBars["Notebooks"]
+        let deadline = Date().addingTimeInterval(10)
+        while !strip.exists && !library.exists && Date() < deadline { usleep(200_000) }
+        guard !strip.exists else { return }
+        let notebook = buttons.matching(identifier: "notebook").firstMatch
+        if notebook.exists {
+            notebook.tap()
+        } else {
+            navigationBars.buttons["New Notebook"].tap()
+            buttons["Create"].tap()
+        }
+    }
+
+    /// Goes to the library if a notebook is open.
+    func showLibrary() {
+        let library = navigationBars["Notebooks"]
+        let button = buttons["Library"]
+        let deadline = Date().addingTimeInterval(10)
+        while !button.exists && !library.exists && Date() < deadline { usleep(200_000) }
+        if button.exists { button.tap() }
+        XCTAssertTrue(library.waitForExistence(timeout: 5))
+    }
+}
+
+extension XCTAttachment {
     func named(_ name: String) -> XCTAttachment { self.name = name; lifetime = .keepAlways; return self }
 }
