@@ -105,6 +105,13 @@ struct NotebookStore {
         try DrawingStore(url: pageURL(id)).savePage(drawing, photos: photos)
     }
 
+    /// Removes a page's file, if it has one. Call after the page left the manifest.
+    func deletePage(_ id: UUID) throws {
+        let url = pageURL(id)
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        try FileManager.default.removeItem(at: url)
+    }
+
     /// Builds a complete package in a temporary folder and moves it into place, so a
     /// half-written notebook never appears. `firstPage` is copied byte for byte.
     static func create(in root: URL, name: String, orientation: PageOrientation, created: Date,

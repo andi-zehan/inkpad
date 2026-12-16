@@ -47,6 +47,8 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
     /// Nil when the notebook could not be opened; then nothing is ever saved over it.
     private var store: NotebookStore?
     private var dirtyPages: Set<UUID> = []
+    /// Pages edited by the undo or redo step being run; nil outside of one.
+    private var pagesChangedByStep: Set<UUID>?
     private var saveTask: Task<Void, Never>?
     private let saveFailedMessage = "Your drawing could not be saved. Keep Inkpad open and try again."
     private let returnAfterEraseKey = "ReturnToWritingAfterErase"
@@ -228,20 +230,64 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
     }
 
     /// Appends an empty page and shows it. The page gets a file on its first save.
+    /// Undoable like any other edit.
     func addPage() {
-        guard let store, var manifest = try? store.loadManifest() else { return }
-        let page = PageModel(size: manifest.pageSize, undoManager: undoManager)
-        manifest.pages.append(page.id)
-        do {
-            try store.saveManifest(manifest)
-        } catch {
-            errorMessage = "The new page could not be saved. Keep Inkpad open and try again."
-            return
-        }
+        guard store != nil, !pages.isEmpty else { return }
+        let page = PageModel(size: currentPage.size, undoManager: undoManager)
         attach(page)
         page.activate()
-        pages.append(page)
-        showPage(pages.count - 1)
+        insert(page, at: pages.count)
+    }
+
+    /// Puts a page into the notebook at `index` and shows it, registering its removal as
+    /// the undo step. Also how undo brings back a removed page.
+    private func insert(_ page: PageModel, at index: Int) {
+        let index = min(max(index, 0), pages.count)
+        var order = pages.map(\.id)
+        order.insert(page.id, at: index)
+        guard saveOrder(order) else { return }
+        undoManager.registerUndo(withTarget: self) { notebook in notebook.remove(page) }
+        currentPage.clearSelection()
+        openStrip = nil
+        pages.insert(page, at: index)
+        currentPageIndex = index
+        // A page brought back by redo has no file any more; save it again.
+        if page.hasInk || !page.photos.isEmpty { dirtyPages.insert(page.id) }
+        updateUndoStateSoon()
+        scheduleSave()
+    }
+
+    /// Takes a page out of the notebook, registering its return as the undo step. The page
+    /// stays in memory for redo; its file is deleted.
+    private func remove(_ page: PageModel) {
+        guard pages.count > 1, let index = pages.firstIndex(where: { $0 === page }) else { return }
+        var order = pages.map(\.id)
+        order.remove(at: index)
+        guard saveOrder(order) else { return }
+        undoManager.registerUndo(withTarget: self) { notebook in notebook.insert(page, at: index) }
+        let shown = currentPage
+        page.clearSelection()
+        openStrip = nil
+        pages.remove(at: index)
+        dirtyPages.remove(page.id)
+        try? store?.deletePage(page.id)
+        // Keep showing the same page, or the one before the removed page if it was shown.
+        currentPageIndex = pages.firstIndex(where: { $0 === shown }) ?? max(0, index - 1)
+        updateUndoStateSoon()
+    }
+
+    /// Writes a new page order to notebook.json. False (with a message) if that failed.
+    private func saveOrder(_ order: [UUID]) -> Bool {
+        do {
+            guard let store else { return false }
+            var manifest = try store.loadManifest()
+            manifest.pages = order
+            try store.saveManifest(manifest)
+            return true
+        } catch {
+            errorMessage = "The page change could not be saved. Keep Inkpad open and try again."
+            return false
+        }
     }
 
     /// Called by the page strip when fingers start to navigate.
@@ -282,20 +328,34 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
     func undo() {
         openStrip = nil
         guard canUndo else { return }
-        undoManager.undo()
-        // Steps restore their own selection; only the lasso shows one.
-        if mode != .lasso { for page in pages { page.clearSelection() } }
-        updateUndoStateSoon()
-        scheduleSave()
+        stepThroughHistory { undoManager.undo() }
     }
 
     func redo() {
         openStrip = nil
         guard canRedo else { return }
-        undoManager.redo()
+        stepThroughHistory { undoManager.redo() }
+    }
+
+    /// Runs one undo or redo step and shows the page it changed, if that's another page.
+    ///
+    /// The step's page is found by watching which page reports an edit, since PencilKit's
+    /// stroke steps don't say which canvas they belong to. Edits are collected until the
+    /// next run loop pass, in case PencilKit reports the change late.
+    private func stepThroughHistory(_ step: () -> Void) {
+        pagesChangedByStep = []
+        step()
         // Steps restore their own selection; only the lasso shows one.
         if mode != .lasso { for page in pages { page.clearSelection() } }
-        updateUndoStateSoon()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let changed = self.pagesChangedByStep else { return }
+            self.pagesChangedByStep = nil
+            self.updateUndoState()
+            if !changed.contains(self.currentPage.id),
+               let index = self.pages.firstIndex(where: { changed.contains($0.id) }) {
+                self.showPage(index)
+            }
+        }
         scheduleSave()
     }
 
@@ -312,6 +372,7 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
     // MARK: PageModelHost
 
     func pageDidEdit(_ page: PageModel) {
+        pagesChangedByStep?.insert(page.id)
         dirtyPages.insert(page.id)
         updateUndoStateSoon()
         scheduleSave()

@@ -53,6 +53,26 @@ final class PageStripUITests: XCTestCase {
         pullLeft()
         waitForPage(count + 1, count: count + 1)
     }
+
+    /// Adding a page is an undo step: undo removes it and shows the page before, even
+    /// from another page; redo brings it back and shows it.
+    func testUndoAndRedoAddingAPage() {
+        let count = position.count
+        for _ in 1..<count { strip.swipeLeft() }
+        waitForPage(count, count: count)
+        pullLeft()
+        waitForPage(count + 1, count: count + 1)
+
+        app.buttons["Undo"].tap()
+        waitForPage(count, count: count)
+        app.buttons["Redo"].tap()
+        waitForPage(count + 1, count: count + 1)
+
+        strip.swipeRight()
+        waitForPage(count)
+        app.buttons["Undo"].tap()
+        waitForPage(count, count: count)
+    }
 }
 
 /// Rotation keeps the current page and fits it to the new window shape.

@@ -1,6 +1,6 @@
 # Notebooks: paged canvas design note
 
-Status: design agreed; phases 1 (zoom test), 2 (model split) and 3 (notebook storage) done (2026-12-16).
+Status: design agreed; phases 1 (zoom test), 2 (model split), 3 (notebook storage) and 4 (paging and gestures) done (2026-12-16). Phase 4 still needs a check on a real iPad (see its entry under Phases).
 
 ## Goal
 
@@ -59,9 +59,11 @@ As built in phase 2: `NotebookModel` (`Inkpad/NotebookModel.swift`) and `PageMod
 
 ### Undo
 
-One notebook-wide history. The notebook owns one `UndoManager`; every page canvas (`InkCanvasView`) returns it as its `undoManager`, so PencilKit's stroke undo and our own edits share it. Each step records which page it belongs to (our steps target their `PageModel`; PencilKit's steps don't carry a page yet, which phase 4 must solve to scroll to the right page).
+One notebook-wide history. The notebook owns one `UndoManager`; every page canvas (`InkCanvasView`) returns it as its `undoManager`, so PencilKit's stroke undo and our own edits share it.
 
-Undo steps also remember the selection, so undoing a lasso move or duplicate keeps the content selected. A selection is shown only while the lasso is active, and is dropped when PencilKit itself changes the stroke count, since it refers to strokes by index. Undo and redo apply the step to that page and scroll there first if it isn't the current page. Page operations (add, delete, reorder, duplicate) are undoable steps too.
+Undo steps also remember the selection, so undoing a lasso move or duplicate keeps the content selected. A selection is shown only while the lasso is active, and is dropped when PencilKit itself changes the stroke count, since it refers to strokes by index. Undo and redo apply the step and then scroll to its page if it isn't the current one. Page operations (add, delete, reorder, duplicate) are undoable steps too.
+
+As built in phase 4: PencilKit's stroke steps don't say which canvas they belong to, so the notebook finds a step's page by watching which page reports an edit while the step runs (collected until the next run loop pass). That's why it scrolls after the step rather than before: the change is already there when the page arrives. Adding a page is an undo step; undoing it removes the page (and its file) but keeps the page in memory for redo.
 
 ### Zoom
 
@@ -72,7 +74,8 @@ Undo steps also remember the selection, so undoing a lasso move or duplicate kee
 
 #### Chosen approach: scale view (decided in phase 1)
 
-- The outer scroll view zooms the whole page strip, the standard `UIScrollView` way (`viewForZooming`). Page views and their canvases keep their unzoomed size (page size × 1); each canvas's own zoom stays at 1.
+- Pages are scaled by a zooming `UIScrollView` the standard way (`viewForZooming`). Page views and their canvases keep their unzoomed size (page size × 1); each canvas's own zoom stays at 1.
+- As built in phase 4 (`Inkpad/PageStripView.swift`): each page sits in its own zooming scroll view (`PageSlotView`) inside a sideways paging scroll view (`PagerScrollView`), rather than one scroll view zooming the whole strip. Zoom stays per page, so the page being left can keep its zoom until the swipe settles.
 - **Smooth, and memory stays under about 350 MB.** The trade-off: ink is drawn at fit resolution and scaled up, so it looks slightly soft when zoomed in. Judged "good enough" for now.
 - Sharp ink when zoomed is **parked**, not dropped. The findings below are what a later attempt should start from.
 - **Keep zoom behind one boundary.** Zoom lives in the page-strip view (the outer scroll view and its page layout). Page-level code (editing, overlays, hit testing) works in page coordinates and never reads the zoom directly, except where a size must stay constant on screen (eraser cursor, selection handles), which divides by the zoom. Then swapping the zoom approach later touches only the page strip.
@@ -160,7 +163,7 @@ As built in phase 3 (`Inkpad/NotebookStore.swift`):
 1. **Zoom test (throwaway). Done: scale view chosen, sharp zoom parked; see "Chosen approach".** 2–3 page canvases in a zooming, sideways-paging container, on a real iPad. Measure ink sharpness when zoomed, stroke delay (including first stroke, see `TODO.md`) and memory. Choose plain scaling or the canvas `zoomScale` approach.
 2. **Model split. Done.** Split `InkpadModel` into the notebook level and page level. Still one page on screen. No visible change.
 3. **Notebook storage. Done.** The notebook package format, saving per page, migrating the existing drawing, fixing A4 page coordinates.
-4. **Paging and gestures.** Sideways paging, one-finger navigation with palm filters, pinch to zoom, resetting to fit on page change, swipe-and-hold "+", the shared undo history across pages. Remove "Move page" mode. Draw the grid per page.
+4. **Paging and gestures. Done; to check on a real iPad:** palm filter thresholds (`StripTouchObserver.palmRadius`, `pencilGrace`), accidental page turns while writing, and undoing a stroke on another page (PencilKit's undo on a canvas that isn't live). Sideways paging, one-finger navigation with palm filters, pinch to zoom, resetting to fit on page change, swipe-and-hold "+", the shared undo history across pages. Remove "Move page" mode. Draw the grid per page.
 5. **Thumbnail sidebar.** Cached thumbnails, toolbar button, reorder, delete, duplicate, insert.
 6. **Library.** Files-style grid of folders and notebooks with first-page covers, names and renaming, creating a notebook (choose portrait or landscape), moving between folders.
 7. **PDF export.**
