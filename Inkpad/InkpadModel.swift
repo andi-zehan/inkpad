@@ -67,6 +67,10 @@ final class InkpadModel: NSObject, ObservableObject, PKCanvasViewDelegate, UIPen
         fingerBlocker.drawingRecognizer = canvas.drawingGestureRecognizer
         fingerBlocker.panRecognizer = canvas.panGestureRecognizer
         canvas.addGestureRecognizer(fingerBlocker)
+        let shapeHold = ShapeHoldGestureRecognizer(target: nil, action: nil)
+        shapeHold.isActive = { [weak self] in self?.canSnapShape ?? false }
+        shapeHold.onHold = { [weak self] in self?.snapShape($0) ?? false }
+        canvas.addGestureRecognizer(shapeHold)
         canvas.drawingPolicy = .pencilOnly
         canvas.drawingGestureRecognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
         canvas.panGestureRecognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
@@ -381,6 +385,34 @@ extension InkpadModel {
         suppressDrawingChange = false
         updateUndoStateSoon()
         scheduleSave()
+    }
+
+    fileprivate var canSnapShape: Bool {
+        guard case .writing(let writingTool) = mode, writingTool.shapePointSizes != nil else { return false }
+        return !hasUnreadableDrawing && canvas.drawingGestureRecognizer.isEnabled
+    }
+
+    /// Replaces the stroke being drawn with a clean shape. Returns false (leaving the
+    /// stroke untouched) when the drawn path is not a recognizable shape.
+    fileprivate func snapShape(_ sample: ShapeHoldSample) -> Bool {
+        guard canSnapShape, let tool = canvas.tool as? PKInkingTool,
+              let shape = ShapeRecognizer.recognize(sample.points) else { return false }
+        // Cancelling PencilKit's drawing gesture discards the in-progress raw stroke;
+        // the rest of this touch is then ignored by the canvas.
+        canvas.drawingGestureRecognizer.isEnabled = false
+        canvas.drawingGestureRecognizer.isEnabled = true
+        guard case .writing(let writingTool) = mode, let sizes = writingTool.shapePointSizes else { return false }
+        let pointSize = sizes[settings.selection(for: writingTool).widthIndex]
+        let stroke = ShapeStrokeBuilder.stroke(for: shape, ink: tool.ink, pointSize: pointSize,
+                                               force: sample.force, azimuth: sample.azimuth, altitude: sample.altitude)
+        // Insert after PencilKit has finished tearing down the cancelled stroke, so its
+        // cleanup cannot overwrite the drawing we set.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.selection = nil
+            self.replacePage(PageSnapshot(drawing: PKDrawing(strokes: self.canvas.drawing.strokes + [stroke]), photos: self.photos))
+        }
+        return true
     }
 
     func clearPage() {

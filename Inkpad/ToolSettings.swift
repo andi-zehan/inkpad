@@ -33,6 +33,18 @@ enum WritingTool: String, CaseIterable, Identifiable {
         case .marker: [12, 20, 32]
         }
     }
+
+    /// PencilKit stroke-point sizes for snapped shapes, matching `widths` by index.
+    /// A point's size is not the rendered width; these are the median point sizes
+    /// PencilKit stored for hand-drawn strokes on iPad. Nil for tools that don't snap shapes.
+    var shapePointSizes: [CGFloat]? {
+        switch self {
+        case .ballpen: [3.3, 4.0, 5.5]
+        // Snapping is off for these. Measured sizes, should it be turned back on:
+        // fountain pen [3.54, 4.44, 6.16], marker [8.23, 13.78, 22.28].
+        case .fountainPen, .marker: nil
+        }
+    }
 }
 
 enum InkColor: String, CaseIterable, Identifiable {
