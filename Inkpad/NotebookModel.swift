@@ -45,6 +45,8 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
     /// One history for the whole notebook. Page canvases return it as their undo manager.
     let undoManager = UndoManager()
     let thumbnails = PageThumbnails()
+    /// The name from notebook.json. Renaming happens in the library, while the notebook is closed.
+    private(set) var name = ""
     /// Nil when the notebook could not be opened; then nothing is ever saved over it.
     private var store: NotebookStore?
     private var dirtyPages: Set<UUID> = []
@@ -75,6 +77,7 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
                 try store.saveManifest(manifest)
             }
             self.store = store
+            name = manifest.name
             pages = manifest.pages.map { id in
                 let page = PageModel(id: id, size: manifest.pageSize, undoManager: undoManager)
                 attach(page)
@@ -264,6 +267,9 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
     }
 
     var canDeletePages: Bool { store != nil && pages.count > 1 }
+
+    /// False when the notebook, or one of its pages, could not be opened.
+    var canExport: Bool { store != nil && !pages.contains(where: \.hasUnreadableDrawing) }
 
     /// Moves a page to `destination`, its index once moved. The page on screen stays on screen.
     func movePage(from source: Int, to destination: Int) {

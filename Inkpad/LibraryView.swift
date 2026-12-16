@@ -154,6 +154,12 @@ private struct FolderView: View {
             }
             .disabled(item.isUnreadableNotebook(in: library))
             Button("Move", systemImage: "folder") { moving = item }
+            if case .notebook(let id) = item, let name = library.summaries[id]?.name {
+                ShareLink(item: NotebookPDF(name: name) { [library] in try library.exportPDF(id) },
+                          preview: SharePreview(name)) {
+                    Label("Export PDF", systemImage: "square.and.arrow.up")
+                }
+            }
             Divider()
             Button("Delete", systemImage: "trash", role: .destructive) { deleting = item }
         }

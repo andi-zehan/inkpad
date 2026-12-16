@@ -1,6 +1,6 @@
 # Notebooks: paged canvas design note
 
-Status: design agreed; phases 1 (zoom test), 2 (model split), 3 (notebook storage), 4 (paging and gestures), 5 (thumbnail sidebar) and 6 (library) done (2026-12-16). Phase 4 still needs a check on a real iPad (see its entry under Phases). Next: phase 7, PDF export.
+Status: all seven phases done (2026-12-16): zoom test, model split, notebook storage, paging and gestures, thumbnail sidebar, library and PDF export. Phase 4 still needs a check on a real iPad (see its entry under Phases). Next: items from "Later / parked", as needed.
 
 ## Goal
 
@@ -164,6 +164,16 @@ As built in phase 3 (`Inkpad/NotebookStore.swift`):
 - One A4 PDF page per notebook page: the grid, photos, then ink.
 - PencilKit can't export ink as vectors, so ink goes in as a high-resolution image (about 2–3× scale). It looks sharp, but the strokes can't be selected in a PDF viewer. Drawing strokes as vectors ourselves is a possible later improvement, but the ink would look slightly different.
 
+As built in phase 7 (`Inkpad/PDFExport.swift`):
+
+- PDF pages are exact A4 (595.28 × 841.89 pt, turned for landscape notebooks). Inkpad's page is 1 : 1.4144 rather than 1 : √2, so the page is scaled to fit and centered; the sliver left over is paper.
+- The grid is vector lines (0.35 pt). Photos are drawn at their full resolution. Ink is an image at 3 pixels per PDF point (216 dpi), covering only the area with ink, and rendered with light traits like thumbnails.
+- The document title is the notebook's name, and so is the file name (characters file systems refuse become "-").
+- Export goes through the share sheet (`ShareLink` with a `Transferable` that writes the file when asked), so Save to Files, Print, Markup, Mail and so on all work. Only the latest export is kept, in `tmp/PDF Export/`.
+- From the editor: the **Export PDF** button after Pages (in the "…" menu when the toolbar is compact). It uses the pages in memory, so unsaved changes are included. Off when the notebook or any of its pages couldn't be opened.
+- From the library: long-press a notebook, then **Export PDF**. Pages are loaded from disk one at a time.
+- Rendering runs on the main thread. Fine for typical notebooks; a very long one would hold up the share sheet for a moment. Move it off the main thread if that shows up.
+
 ## Phases
 
 1. **Zoom test (throwaway). Done: scale view chosen, sharp zoom parked; see "Chosen approach".** 2–3 page canvases in a zooming, sideways-paging container, on a real iPad. Measure ink sharpness when zoomed, stroke delay (including first stroke, see `TODO.md`) and memory. Choose plain scaling or the canvas `zoomScale` approach.
@@ -172,7 +182,7 @@ As built in phase 3 (`Inkpad/NotebookStore.swift`):
 4. **Paging and gestures. Done; to check on a real iPad:** palm filter thresholds (`StripTouchObserver.palmRadius`, `pencilGrace`; strengthened once to 60 pt and 0.5 s), accidental page turns while writing, and undoing a stroke on another page (PencilKit's undo on a canvas that isn't live). Sideways paging, one-finger navigation with palm filters, pinch to zoom, resetting to fit on page change, swipe-and-hold "+", the shared undo history across pages. Remove "Move page" mode. Draw the grid per page.
 5. **Thumbnail sidebar. Built (2026-12-16).** A floating panel on the leading edge (`Inkpad/PageSidebar.swift`), opened by the **Pages** toolbar button. Tap a thumbnail to go there; drag to reorder; long-press for New Page Before, New Page After, Duplicate and Delete (off for the last page); Add Page at the end. Every action is an undo step, and the page on screen stays on screen when pages move. The panel floats over the pages rather than pushing them aside. Cached thumbnails, toolbar button, reorder, delete, duplicate, insert.
 6. **Library. Built (2026-12-16).** `Inkpad/LibraryView.swift` and `Inkpad/LibraryModel.swift`. A Files-style grid of folders and notebooks; each notebook shows its first-page thumbnail as the cover (rendered from the page and cached in `thumbs/` if missing), its name and when it last changed. **New Notebook** asks for a name (default: today's date) and portrait or landscape (the last choice is remembered), then opens the notebook. **New Folder** asks for a name (default "New Folder"). Long-press for Rename, Move (a list of all folders) and Delete. The **Library** button at the leading end of the editor's toolbar saves and closes the notebook and returns to the folder it was opened from. It stays enabled on a page that couldn't be opened. The tool and its settings carry over from one notebook to the next. An unreadable `library.json` shows "Library Unavailable" and nothing is written.
-7. **PDF export.**
+7. **PDF export. Built (2026-12-16).** See "As built in phase 7" under PDF export.
 
 ## Later / parked
 

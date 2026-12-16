@@ -113,7 +113,18 @@ private struct NotebookEditorView: View {
             notebook.openStrip = nil
             editor.showsSidebar.toggle()
         }
-        if !compact { divider }
+        if !compact {
+            ShareLink(item: pdf, preview: SharePreview(notebook.name)) {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: 18, weight: .medium))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!notebook.canExport)
+            .accessibilityLabel("Export PDF")
+            divider
+        }
 
         Button {
             notebook.tapWritingTool()
@@ -163,6 +174,11 @@ private struct NotebookEditorView: View {
                     .disabled(!notebook.canRedo)
                 Button("Clear Page", systemImage: "trash", role: .destructive) { notebook.toggleStrip(.clearPage) }
                     .disabled(!page.canClear)
+                Divider()
+                ShareLink(item: pdf, preview: SharePreview(notebook.name)) {
+                    Label("Export PDF", systemImage: "square.and.arrow.up")
+                }
+                .disabled(!notebook.canExport)
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 18, weight: .medium))
@@ -177,6 +193,11 @@ private struct NotebookEditorView: View {
             toolButton("Clear Page", symbol: "trash", selected: notebook.openStrip == .clearPage) { notebook.toggleStrip(.clearPage) }
                 .disabled(!page.canClear)
         }
+    }
+
+    /// The notebook as a PDF, made from the pages in memory once the share sheet asks for it.
+    private var pdf: NotebookPDF {
+        NotebookPDF(name: notebook.name) { [notebook] in try notebook.exportPDF() }
     }
 
     private func widthButton(index: Int) -> some View {

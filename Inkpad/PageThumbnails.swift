@@ -35,13 +35,7 @@ final class PageThumbnails: ObservableObject {
             cg.fill(CGRect(origin: .zero, size: size))
             cg.scaleBy(x: scale, y: scale)
 
-            cg.setStrokeColor(PageView.gridColor.cgColor)
-            cg.setLineWidth(1 / scale)
-            var x = PageView.gridSpacing
-            while x < bounds.width { cg.move(to: CGPoint(x: x, y: 0)); cg.addLine(to: CGPoint(x: x, y: bounds.height)); x += PageView.gridSpacing }
-            var y = PageView.gridSpacing
-            while y < bounds.height { cg.move(to: CGPoint(x: 0, y: y)); cg.addLine(to: CGPoint(x: bounds.width, y: y)); y += PageView.gridSpacing }
-            cg.strokePath()
+            PageView.drawGrid(in: cg, size: pageSize, lineWidth: 1 / scale)
 
             for photo in photos { photo.image.draw(in: photo.frame) }
             if !drawing.strokes.isEmpty {

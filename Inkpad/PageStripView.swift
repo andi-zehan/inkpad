@@ -420,6 +420,16 @@ final class PageView: UIView {
         CATransaction.commit()
     }
 
+    /// Draws the grid into a context in page coordinates, for thumbnails and PDF export.
+    static func drawGrid(in cg: CGContext, size: CGSize, lineWidth: CGFloat) {
+        cg.saveGState()
+        cg.addPath(gridPath(size: size))
+        cg.setStrokeColor(gridColor.cgColor)
+        cg.setLineWidth(lineWidth)
+        cg.strokePath()
+        cg.restoreGState()
+    }
+
     private static func gridPath(size: CGSize) -> CGPath {
         let path = CGMutablePath()
         var x = gridSpacing
