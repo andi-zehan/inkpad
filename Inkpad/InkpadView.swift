@@ -97,34 +97,63 @@ private struct NotebookEditorView: View {
 
     private var toolbar: some View {
         ViewThatFits(in: .horizontal) {
-            toolbarContent(compact: false)
-            toolbarContent(compact: true)
+            toolbarPanels(compact: false)
+            toolbarPanels(compact: true)
+            ScrollView(.horizontal, showsIndicators: false) {
+                toolbarPanels(compact: true)
+            }
+            .scrollClipDisabled()
+            .frame(height: 58)
         }
-        .padding(7)
-        .panelBackground(RoundedRectangle(cornerRadius: 19, style: .continuous), id: "toolbar", in: glassNamespace)
     }
 
-    private func toolbarContent(compact: Bool) -> some View {
-        HStack(spacing: compact ? 0 : 5) {
-            // Always available, so a notebook that can't be opened can still be left.
-            toolButton("Library", symbol: "square.grid.2x2", selected: false) { onClose() }
-            Group { toolbarTools(compact: compact) }
-                .disabled(page.hasUnreadableDrawing)
+    private func toolbarPanels(compact: Bool) -> some View {
+        HStack(spacing: 12) {
+            toolbarPanel("Notebook", id: "notebook") {
+                HStack(spacing: compact ? 0 : 5) {
+                    // Always available, so a notebook that can't be opened can still be left.
+                    toolButton("Library", symbol: "folder", selected: false) { onClose() }
+                    toolButton("Pages", symbol: "sidebar.leading", selected: editor.showsSidebar) {
+                        notebook.openStrip = nil
+                        editor.showsSidebar.toggle()
+                    }
+                    .disabled(page.hasUnreadableDrawing)
+                    if !compact {
+                        toolButton("Export PDF", symbol: "arrow.up.doc", selected: false) { exportPDF() }
+                            .disabled(page.hasUnreadableDrawing || !notebook.canExport)
+                    }
+                }
+            }
+            toolbarPanel("Writing", id: "writing") {
+                HStack(spacing: compact ? 0 : 5) { writingActions }
+                    .disabled(page.hasUnreadableDrawing)
+            }
+            toolbarPanel("Edits", id: "edits") {
+                HStack(spacing: compact ? 0 : 5) { editActions(compact: compact) }
+                    .disabled(page.hasUnreadableDrawing)
+            }
         }
+    }
+
+    private func toolbarPanel<Content: View>(_ title: String, id: String, @ViewBuilder content: () -> Content) -> some View {
+        content()
+            .padding(7)
+            .overlay(alignment: .top) {
+                Text(title)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.primary.opacity(0.75))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(.regularMaterial, in: Capsule())
+                    .offset(y: -7)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .panelBackground(RoundedRectangle(cornerRadius: 19, style: .continuous), id: id, in: glassNamespace)
     }
 
     @ViewBuilder
-    private func toolbarTools(compact: Bool) -> some View {
-        toolButton("Pages", symbol: "sidebar.leading", selected: editor.showsSidebar) {
-            notebook.openStrip = nil
-            editor.showsSidebar.toggle()
-        }
-        if !compact {
-            toolButton("Export PDF", symbol: "arrow.up.doc", selected: false) { exportPDF() }
-                .disabled(!notebook.canExport)
-            divider
-        }
-
+    private var writingActions: some View {
         Button {
             notebook.tapWritingTool()
         } label: {
@@ -138,18 +167,6 @@ private struct NotebookEditorView: View {
         .accessibilityLabel("\(notebook.writingTool.name), tool options")
         .accessibilityAddTraits(notebook.mode == .writing(notebook.writingTool) ? .isSelected : [])
 
-        toolButton("Eraser options", symbol: notebook.settings.eraserKind == .deleteLine ? "eraser.line.dashed" : "eraser", selected: notebook.mode == .eraser) {
-            notebook.tapEraser()
-        }
-        toolButton("Lasso selection", symbol: "lasso", selected: notebook.mode == .lasso) { notebook.selectLasso() }
-        PhotosPicker(selection: $editor.pickedPhoto, matching: .images) {
-            Image(systemName: "photo.badge.plus").font(.system(size: 18, weight: .medium)).frame(width: 44, height: 44)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Insert photo")
-
-        if !compact { divider }
-
         Button { notebook.toggleStrip(.colors) } label: {
             ColorSwatch(color: Color(uiColor: notebook.writingSelection.color.uiColor(for: notebook.writingTool)), size: 22)
                 .frame(width: 44, height: 44)
@@ -162,9 +179,19 @@ private struct NotebookEditorView: View {
         .accessibilityLabel("\(notebook.writingSelection.color.name) ink, color options")
         .accessibilityValue(colorAvailable ? "Available" : "Unavailable")
         widthButton(index: selectedWidthIndex)
+        toolButton("Eraser options", symbol: notebook.settings.eraserKind == .deleteLine ? "eraser.line.dashed" : "eraser", selected: notebook.mode == .eraser) {
+            notebook.tapEraser()
+        }
+        toolButton("Lasso selection", symbol: "lasso", selected: notebook.mode == .lasso) { notebook.selectLasso() }
+        PhotosPicker(selection: $editor.pickedPhoto, matching: .images) {
+            Image(systemName: "photo.badge.plus").font(.system(size: 18, weight: .medium)).frame(width: 44, height: 44)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Insert photo")
+    }
 
-        if !compact { divider }
-
+    @ViewBuilder
+    private func editActions(compact: Bool) -> some View {
         if compact {
             Menu {
                 Button("Undo", systemImage: "arrow.uturn.backward") { notebook.undo() }
@@ -381,13 +408,6 @@ private struct NotebookEditorView: View {
         case .marker:
             Image(systemName: "highlighter").font(.system(size: 19, weight: .medium))
         }
-    }
-
-    private var divider: some View {
-        Rectangle()
-            .fill(.primary.opacity(0.12))
-            .frame(width: 1, height: 24)
-            .padding(.horizontal, 3)
     }
 
     private func toolButton(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {

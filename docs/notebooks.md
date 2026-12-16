@@ -187,6 +187,7 @@ As built in phase 7 (`Inkpad/PDFExport.swift`):
 
 ## Later / parked
 
+- Fix `PageSidebarUITests.testPageActionsAreUndoable()` in `UITests/PageStripUITests.swift`. XCTest timed out waiting for the app to become idle after long-pressing the Page 1 thumbnail. Verify that Duplicate, New Page Before, Delete and all three undo steps complete reliably. The later “No matching device” error came from removing the simulator before Xcode finished collecting diagnostics.
 - Infinite canvas.
 - More page sizes (Letter, Screen) and paper styles (lined, dotted, blank), per notebook or per page.
 - Vector ink in PDF export.
