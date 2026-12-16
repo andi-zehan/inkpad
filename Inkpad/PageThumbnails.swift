@@ -45,8 +45,20 @@ final class PageThumbnails: ObservableObject {
 
             for photo in photos { photo.image.draw(in: photo.frame) }
             if !drawing.strokes.isEmpty {
-                drawing.image(from: bounds, scale: scale).draw(in: bounds)
+                drawing.lightImage(from: bounds, scale: scale).draw(in: bounds)
             }
         }
+    }
+}
+
+extension PKDrawing {
+    /// The ink as it looks on the page. `image(from:scale:)` follows the current appearance and
+    /// turns dark ink light in dark mode; pages are always light.
+    func lightImage(from rect: CGRect, scale: CGFloat) -> UIImage {
+        var image = UIImage()
+        UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
+            image = self.image(from: rect, scale: scale)
+        }
+        return image
     }
 }

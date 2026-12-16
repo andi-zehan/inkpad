@@ -35,6 +35,7 @@ An infinite canvas was considered and **parked**. It's harder to build (an area 
 | Names | Notebooks and folders have names. Defaults are "Untitled" or the date for notebooks and "New Folder" for folders. Rename by long-press, then Rename. |
 | Input | **The Pencil edits, fingers navigate.** "Move page" mode is removed. |
 | Paper | The existing grid only, drawn inside each page and scaling with zoom. Other paper styles later. |
+| Appearance | Always light, library included. PencilKit turns dark ink white in dark mode and keeps what it rendered, so switching appearance left blocks of white ink on pages. Canvases and every image rendered from a drawing are light too. |
 | Undo/redo | Toolbar arrows only. No finger-tap gestures. |
 | Undo history | One shared history for the whole notebook. Undoing a change on another page scrolls to that page. |
 | Export | PDF, one A4 page per notebook page. |
@@ -140,7 +141,7 @@ Notebooks/
   <notebook-uuid>.inkpad/
     notebook.json              // version, name, orientation, page order, timestamps
     pages/<page-uuid>.page     // the existing page format: drawing + photos
-    thumbs/<page-uuid>.png     // cached thumbnails (can be rebuilt)
+    thumbs/<page-uuid>-2.png   // cached thumbnails (can be rebuilt)
 ```
 
 - Folders and files on disk are named by IDs. Display names live in JSON, so renaming never touches the file system and odd or duplicate names are harmless.
@@ -156,7 +157,7 @@ As built in phase 3 (`Inkpad/NotebookStore.swift`):
 - `notebook.json` holds `version`, `id`, `name`, `orientation`, `pageWidth`, `pageHeight`, `pages` (order) and `created`. No modified date: saving a page never rewrites it. The library can use page file dates instead.
 - A page has no file until it is first saved. New notebooks are built in a `.creating-<id>` folder and moved into place.
 - Unreadable files, or a newer `version`, are reported and never overwritten: the notebook opens as one locked page and nothing saves. An unreadable page is locked on its own.
-- `thumbs/<page-uuid>.png` (phase 5): 320 px wide, rendered like the page (paper, grid, photos, ink) and rewritten after each save of that page. A thumbnail older than its page file is ignored and rendered again; deleting a page deletes its thumbnail. Failing to write one is harmless.
+- `thumbs/<page-uuid>-2.png` (phase 5; `-2` since phase 6, because older thumbnails could hold dark-mode white ink and are not trusted): 320 px wide, rendered like the page (paper, grid, photos, ink) and rewritten after each save of that page. A thumbnail older than its page file is ignored and rendered again; deleting a page deletes its thumbnail. Failing to write one is harmless.
 
 ### PDF export
 

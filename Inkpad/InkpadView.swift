@@ -527,7 +527,7 @@ private struct PageStrip: UIViewRepresentable {
             let strokes = page.canvas.drawing.strokes
             let chosen = selection.strokeIndices.compactMap { strokes.indices.contains($0) ? strokes[$0] : nil }
             if !chosen.isEmpty {
-                let ink = PKDrawing(strokes: chosen).image(from: bounds, scale: scale)
+                let ink = PKDrawing(strokes: chosen).lightImage(from: bounds, scale: scale)
                 ink.draw(in: CGRect(origin: .zero, size: size))
             }
         }

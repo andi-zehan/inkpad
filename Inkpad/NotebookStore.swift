@@ -306,6 +306,7 @@ struct NotebookStore {
     /// Removes a page's file and thumbnail, if it has them. Call after the page left the manifest.
     func deletePage(_ id: UUID) throws {
         try? FileManager.default.removeItem(at: thumbnailURL(id))
+        try? FileManager.default.removeItem(at: legacyThumbnailURL(id))
         let url = pageURL(id)
         guard FileManager.default.fileExists(atPath: url.path) else { return }
         try FileManager.default.removeItem(at: url)
@@ -314,7 +315,10 @@ struct NotebookStore {
     // MARK: Thumbnails
 
     var thumbsURL: URL { url.appendingPathComponent("thumbs", isDirectory: true) }
-    func thumbnailURL(_ id: UUID) -> URL { thumbsURL.appendingPathComponent("\(id.uuidString).png") }
+    /// Named `-2` since thumbnails could have been rendered with dark-mode ink (white), so
+    /// none from before is trusted.
+    func thumbnailURL(_ id: UUID) -> URL { thumbsURL.appendingPathComponent("\(id.uuidString)-2.png") }
+    private func legacyThumbnailURL(_ id: UUID) -> URL { thumbsURL.appendingPathComponent("\(id.uuidString).png") }
 
     /// The cached thumbnail (PNG data), or nil if there is none or it is older than the page file.
     /// Thumbnails are only a cache: any problem reading one just means rendering it again.
@@ -330,6 +334,7 @@ struct NotebookStore {
     func saveThumbnail(_ id: UUID, png: Data) throws {
         try FileManager.default.createDirectory(at: thumbsURL, withIntermediateDirectories: true)
         try png.write(to: thumbnailURL(id), options: .atomic)
+        try? FileManager.default.removeItem(at: legacyThumbnailURL(id))
     }
 
     /// Renames the notebook. Only notebook.json changes.

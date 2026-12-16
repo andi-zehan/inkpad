@@ -74,6 +74,9 @@ final class PageModel: NSObject, ObservableObject, Identifiable, PKCanvasViewDel
         canvas.drawingPolicy = .pencilOnly
         canvas.drawingGestureRecognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
         canvas.backgroundColor = .clear
+        // Pages are paper-coloured in any appearance. PencilKit adapts ink to dark mode
+        // (black becomes white), so the canvas must always render as light.
+        canvas.overrideUserInterfaceStyle = .light
         canvas.isOpaque = false
         // The canvas never scrolls or zooms itself: the page strip moves and scales the
         // whole page, and the canvas always covers the page at 1:1.
@@ -284,7 +287,7 @@ final class PageModel: NSObject, ObservableObject, Identifiable, PKCanvasViewDel
                 let frame = photo.frame.offsetBy(dx: -chosen.bounds.minX, dy: -chosen.bounds.minY)
                 photo.image.draw(in: frame)
             }
-            let ink = PKDrawing(strokes: strokes).image(from: chosen.bounds, scale: 1)
+            let ink = PKDrawing(strokes: strokes).lightImage(from: chosen.bounds, scale: 1)
             ink.draw(at: .zero)
         }
         UIPasteboard.general.items = [[SelectionPayload.pasteboardType: data, "public.png": preview.pngData() ?? Data()]]
