@@ -1,4 +1,4 @@
-// Run with: swiftc -module-cache-path /private/tmp/inkpad-swift-module-cache Inkpad/SelectionModels.swift Inkpad/DrawingStore.swift Tests/DrawingStoreHarness.swift -framework PencilKit -framework AppKit -o /private/tmp/inkpad-drawing-store-check && /private/tmp/inkpad-drawing-store-check
+// Run with: swiftc -module-cache-path /private/tmp/inkpad-swift-module-cache Inkpad/SelectionModels.swift Inkpad/DrawingStore.swift Tests/DrawingStoreHarness.swift -framework PencilKit -framework AppKit -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker Tests/HarnessInfo.plist -o /private/tmp/inkpad-drawing-store-check && /private/tmp/inkpad-drawing-store-check
 import Foundation
 import PencilKit
 

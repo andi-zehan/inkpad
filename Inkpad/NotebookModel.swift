@@ -44,8 +44,11 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
 
     /// One history for the whole notebook. Page canvases return it as their undo manager.
     let undoManager = UndoManager()
-    private let store: DrawingStore
+    /// Nil when the notebook could not be opened; then nothing is ever saved over it.
+    private var store: NotebookStore?
+    private var dirtyPages: Set<UUID> = []
     private var saveTask: Task<Void, Never>?
+    private let saveFailedMessage = "Your drawing could not be saved. Keep Inkpad open and try again."
     private let returnAfterEraseKey = "ReturnToWritingAfterErase"
 
     var currentPage: PageModel { pages[currentPageIndex] }
@@ -57,15 +60,34 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
 
     override init() {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        store = DrawingStore(url: support.appendingPathComponent("drawing.pkdrawing"))
+        let library = LibraryStore(root: support.appendingPathComponent("Notebooks", isDirectory: true),
+                                   legacyDrawingURL: support.appendingPathComponent("drawing.pkdrawing"))
         super.init()
         settings.returnToWritingAfterErase = UserDefaults.standard.object(forKey: returnAfterEraseKey) as? Bool ?? true
 
-        let page = PageModel(undoManager: undoManager)
-        attach(page)
-        restore(into: page)
-        pages = [page]
-        page.activate()
+        do {
+            let store = try library.openFirstNotebook()
+            var manifest = try store.loadManifest()
+            if manifest.pages.isEmpty {
+                manifest.pages = [UUID()]
+                try store.saveManifest(manifest)
+            }
+            self.store = store
+            pages = manifest.pages.map { id in
+                let page = PageModel(id: id, size: manifest.pageSize, undoManager: undoManager)
+                attach(page)
+                restore(page, from: store)
+                return page
+            }
+        } catch {
+            // Show one locked page and never save, so nothing replaces what is on disk.
+            let page = PageModel(size: PageSize.a4Portrait, undoManager: undoManager)
+            attach(page)
+            page.markUnreadable()
+            pages = [page]
+            errorMessage = "Your notebook could not be opened. Inkpad will not replace it."
+        }
+        for page in pages { page.activate() }
         updateUndoState()
     }
 
@@ -265,6 +287,7 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
     // MARK: PageModelHost
 
     func pageDidEdit(_ page: PageModel) {
+        dirtyPages.insert(page.id)
         updateUndoStateSoon()
         scheduleSave()
     }
@@ -289,32 +312,37 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
 
     // MARK: Saving
 
+    /// Writes only the pages that changed since the last save.
     func saveNow() {
         saveTask?.cancel()
         saveTask = nil
-        // Phase 3 moves to one file per page. Until then the notebook has exactly one page.
-        guard let page = pages.first, !page.hasUnreadableDrawing else { return }
-        do {
-            try store.savePage(page.drawing, photos: page.photos)
-            errorMessage = nil
-        } catch {
-            errorMessage = "Your drawing could not be saved. Keep Inkpad open and try again."
+        guard let store else { return }
+        var failed = false
+        for page in pages where dirtyPages.contains(page.id) && !page.hasUnreadableDrawing {
+            do {
+                try store.savePage(page.id, drawing: page.drawing, photos: page.photos)
+                dirtyPages.remove(page.id)
+            } catch {
+                failed = true
+            }
         }
+        if failed { errorMessage = saveFailedMessage }
+        else if errorMessage == saveFailedMessage { errorMessage = nil }
     }
 
-    private func restore(into page: PageModel) {
+    private func restore(_ page: PageModel, from store: NotebookStore) {
         do {
-            if let saved = try store.loadPage() {
+            if let saved = try store.loadPage(page.id) {
                 page.load(drawing: saved.drawing, photos: saved.photos)
             }
         } catch {
             page.markUnreadable()
-            errorMessage = "Your saved drawing could not be opened. Inkpad will not replace it."
+            errorMessage = "A saved page could not be opened. Inkpad will not replace it."
         }
     }
 
     private func scheduleSave() {
-        guard pages.contains(where: { !$0.hasUnreadableDrawing }) else { return }
+        guard store != nil else { return }
         saveTask?.cancel()
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(600))

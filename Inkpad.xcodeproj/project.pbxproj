@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		4223813BFF7AB0CE01F39A77 /* NotebookStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CBBE0F33D09A679A37E6AEB /* NotebookStore.swift */; };
 		4663085304A392A2FC299440 /* InkpadApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 835F3013E5CA8F6365654935 /* InkpadApp.swift */; };
 		5299A0BFF0C7BB24009E0552 /* EditorInteractionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA29C2CC842F1B59B3E5E804 /* EditorInteractionView.swift */; };
 		5D9FEEEB1ABE350997B43936 /* DrawingStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1B8662DA319DCE44E8115F4 /* DrawingStore.swift */; };
@@ -23,6 +24,7 @@
 /* Begin PBXFileReference section */
 		2A945CA982C6E1AE638C6DFE /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		3DD4176E7D448397E87B5873 /* NotebookModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookModel.swift; sourceTree = "<group>"; };
+		5CBBE0F33D09A679A37E6AEB /* NotebookStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookStore.swift; sourceTree = "<group>"; };
 		741B9903B7DF7A3954F8FF55 /* PageModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageModel.swift; sourceTree = "<group>"; };
 		835F3013E5CA8F6365654935 /* InkpadApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkpadApp.swift; sourceTree = "<group>"; };
 		850E5D9182AC2339EACC8A4D /* ShapeRecognizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShapeRecognizer.swift; sourceTree = "<group>"; };
@@ -62,6 +64,7 @@
 				835F3013E5CA8F6365654935 /* InkpadApp.swift */,
 				9080C0626DF10E15E9568332 /* InkpadView.swift */,
 				3DD4176E7D448397E87B5873 /* NotebookModel.swift */,
+				5CBBE0F33D09A679A37E6AEB /* NotebookStore.swift */,
 				741B9903B7DF7A3954F8FF55 /* PageModel.swift */,
 				BE8AF8AED16B8E4FD4AE1CC1 /* SelectionModels.swift */,
 				850E5D9182AC2339EACC8A4D /* ShapeRecognizer.swift */,
@@ -135,6 +138,7 @@
 				4663085304A392A2FC299440 /* InkpadApp.swift in Sources */,
 				ED9F10345FEA55736118D347 /* InkpadView.swift in Sources */,
 				616CB91FDB5980ABB74F3C07 /* NotebookModel.swift in Sources */,
+				4223813BFF7AB0CE01F39A77 /* NotebookStore.swift in Sources */,
 				5FEC6CDB375B32BC91665A60 /* PageModel.swift in Sources */,
 				BF485E3A238F803F8C7EAE13 /* SelectionModels.swift in Sources */,
 				ED77E4EFD949EF82FB7BA358 /* ShapeRecognizer.swift in Sources */,

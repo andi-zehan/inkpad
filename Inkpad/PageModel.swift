@@ -57,7 +57,7 @@ final class PageModel: NSObject, ObservableObject, Identifiable, PKCanvasViewDel
     var canClear: Bool { !hasUnreadableDrawing && (hasInk || !photos.isEmpty) }
     private var pageSize: CGSize { canvas.contentSize }
 
-    init(id: UUID = UUID(), undoManager: UndoManager) {
+    init(id: UUID = UUID(), size: CGSize, undoManager: UndoManager) {
         self.id = id
         canvas = InkCanvasView(sharedUndoManager: undoManager)
         super.init()
@@ -77,7 +77,7 @@ final class PageModel: NSObject, ObservableObject, Identifiable, PKCanvasViewDel
         canvas.isOpaque = false
         canvas.alwaysBounceVertical = false
         canvas.alwaysBounceHorizontal = false
-        canvas.contentSize = CGSize(width: 1600, height: 2200)
+        canvas.contentSize = size
         canvas.minimumZoomScale = 1
         canvas.maximumZoomScale = 1
     }

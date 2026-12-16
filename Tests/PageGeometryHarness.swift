@@ -1,4 +1,4 @@
-// Run with: swiftc -module-cache-path /private/tmp/inkpad-swift-module-cache Inkpad/SelectionModels.swift Tests/PageGeometryHarness.swift -framework PencilKit -framework AppKit -o /private/tmp/inkpad-page-geometry-check && /private/tmp/inkpad-page-geometry-check
+// Run with: swiftc -module-cache-path /private/tmp/inkpad-swift-module-cache Inkpad/SelectionModels.swift Tests/PageGeometryHarness.swift -framework PencilKit -framework AppKit -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker Tests/HarnessInfo.plist -o /private/tmp/inkpad-page-geometry-check && /private/tmp/inkpad-page-geometry-check
 import Foundation
 import PencilKit
 

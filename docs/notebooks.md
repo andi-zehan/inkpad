@@ -1,6 +1,6 @@
 # Notebooks: paged canvas design note
 
-Status: design agreed; phase 1 (zoom test) and phase 2 (model split) done (2026-12-16).
+Status: design agreed; phases 1 (zoom test), 2 (model split) and 3 (notebook storage) done (2026-12-16).
 
 ## Goal
 
@@ -139,8 +139,16 @@ Notebooks/
 
 - Folders and files on disk are named by IDs. Display names live in JSON, so renaming never touches the file system and odd or duplicate names are harmless.
 - Saving writes only the page that changed. Reorder, delete and rename rewrite only the JSON.
-- **Migration:** the current single drawing becomes page 1 of a notebook (A4 portrait), named after the import date.
-- Page coordinates: an A4 page has a fixed size in points (for example 595×842 portrait at 72 pt/inch, or something larger for more drawing detail; decide in phase 3). Ink and photos are stored in page coordinates, independent of zoom and screen.
+- **Migration:** the current single drawing becomes page 1 of a notebook (A4 portrait), named after the import date. The page file is a byte-for-byte copy; the old `drawing.pkdrawing` is left in place as a backup. Migration runs only while `library.json` is missing, and `library.json` is written last, so an interrupted first launch simply migrates again. With no old drawing, an empty "Untitled" notebook is created.
+- **Page coordinates (decided in phase 3):** A4 portrait is **1600 × 2263 pt**, landscape 2263 × 1600. This keeps the old canvas width, so the old drawing becomes page 1 without scaling, and phase 1's memory figures (measured at 1600 wide) still apply. A fit page is shrunk on every iPad screen, never enlarged, so ink is sharp at fit and up to about 1.5×. The size is stored per notebook in `notebook.json` (`pageWidth`, `pageHeight`), so changing it later only affects new notebooks. Ink and photos are stored in page coordinates, independent of zoom and screen.
+
+As built in phase 3 (`Inkpad/NotebookStore.swift`):
+
+- `library.json` is `{version, notebooks: [id]}` for now; folders arrive with the library screen (phase 6) as version 2. The app opens the first notebook listed.
+- `notebook.json` holds `version`, `id`, `name`, `orientation`, `pageWidth`, `pageHeight`, `pages` (order) and `created`. No modified date: saving a page never rewrites it. The library can use page file dates instead.
+- A page has no file until it is first saved. New notebooks are built in a `.creating-<id>` folder and moved into place.
+- Unreadable files, or a newer `version`, are reported and never overwritten: the notebook opens as one locked page and nothing saves. An unreadable page is locked on its own.
+- `thumbs/` comes with the sidebar (phase 5).
 
 ### PDF export
 
@@ -151,7 +159,7 @@ Notebooks/
 
 1. **Zoom test (throwaway). Done: scale view chosen, sharp zoom parked; see "Chosen approach".** 2–3 page canvases in a zooming, sideways-paging container, on a real iPad. Measure ink sharpness when zoomed, stroke delay (including first stroke, see `TODO.md`) and memory. Choose plain scaling or the canvas `zoomScale` approach.
 2. **Model split. Done.** Split `InkpadModel` into the notebook level and page level. Still one page on screen. No visible change.
-3. **Notebook storage.** The notebook package format, saving per page, migrating the existing drawing, fixing A4 page coordinates.
+3. **Notebook storage. Done.** The notebook package format, saving per page, migrating the existing drawing, fixing A4 page coordinates.
 4. **Paging and gestures.** Sideways paging, one-finger navigation with palm filters, pinch to zoom, resetting to fit on page change, swipe-and-hold "+", the shared undo history across pages. Remove "Move page" mode. Draw the grid per page.
 5. **Thumbnail sidebar.** Cached thumbnails, toolbar button, reorder, delete, duplicate, insert.
 6. **Library.** Files-style grid of folders and notebooks with first-page covers, names and renaming, creating a notebook (choose portrait or landscape), moving between folders.

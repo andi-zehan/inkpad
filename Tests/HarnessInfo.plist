@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- PencilKit stores state under the bundle ID; a bare binary has none and traps. -->
+	<key>CFBundleIdentifier</key>
+	<string>net.zehan.Inkpad.harness</string>
+</dict>
+</plist>
