@@ -1,6 +1,6 @@
 # Notebooks: paged canvas design note
 
-Status: design agreed, nothing built yet (2026-12-16).
+Status: design agreed; phase 1 (zoom test) done (2026-12-16).
 
 ## Goal
 
@@ -64,8 +64,38 @@ One notebook-wide history. Each step records which page it belongs to. Undo and 
 - Range: from fit page up to about 4×.
 - **Pinch** with two fingers. Double-tapping with a finger to toggle between fit page and the last zoom level is optional.
 - **Zoom resets to fit page on every page change** (swiping, the sidebar, creating a page).
-- **Risk: ink sharpness.** If the outer container just scales the page canvases, PencilKit may render the ink blurry. The fallback is to resize the page canvases for the zoom level and set each canvas's own `zoomScale` to match, so ink renders at full resolution. Phase 1 settles this.
 - The grid, editor overlay, photos, lasso hit testing, eraser width and shape snapping must all handle zoom, not just scroll position.
+
+#### Chosen approach: scale view (decided in phase 1)
+
+- The outer scroll view zooms the whole page strip, the standard `UIScrollView` way (`viewForZooming`). Page views and their canvases keep their unzoomed size (page size × 1); each canvas's own zoom stays at 1.
+- **Smooth, and memory stays under about 350 MB.** The trade-off: ink is drawn at fit resolution and scaled up, so it looks slightly soft when zoomed in. Judged "good enough" for now.
+- Sharp ink when zoomed is **parked**, not dropped. The findings below are what a later attempt should start from.
+- **Keep zoom behind one boundary.** Zoom lives in the page-strip view (the outer scroll view and its page layout). Page-level code (editing, overlays, hit testing) works in page coordinates and never reads the zoom directly, except where a size must stay constant on screen (eraser cursor, selection handles), which divides by the zoom. Then swapping the zoom approach later touches only the page strip.
+
+#### Phase 1 results (ZoomLab, iPad Air M2)
+
+| Approach | Result |
+|---|---|
+| A. Scale the pages with the outer scroll view's zoom | Smooth, under about 350 MB. Ink soft when zoomed in, "good enough". **Chosen.** |
+| B. A, plus raising `contentScaleFactor` after zooming | No difference: PencilKit ignores it (matches other developers' reports). |
+| C. Resize pages and set each canvas's `zoomScale` on every pinch frame | Perfectly sharp, but stutters while pinching. |
+| D. Hybrid: A while pinching, C once on release, then re-assign the drawing | Smooth and sharp, but memory reaches about 1000 MB over repeated zooms; redraws even when pinching at max zoom. |
+| E. D with canvases sized to the visible area, plus the rules below | Panning very good. Zooming not: memory peaks at about 1200 MB, and visible areas flicker as they redraw after a zoom. |
+
+One crash during early testing (no report; the debugger caught it) was most likely memory.
+
+#### Parked: sharp ink when zoomed
+
+What we learned, for a later attempt:
+
+- **PencilKit only renders sharp at a zoom if the canvas's own `zoomScale` matches it.** Scaling the canvas from outside (a transform, or a zooming parent) shows the fit-resolution ink enlarged. `contentScaleFactor` is ignored.
+- **PencilKit doesn't re-render when its zoom jumps in one step.** Re-assigning the drawing (`canvas.drawing = PKDrawing()`, then the original) forces it; nudging `zoomScale` doesn't; recreating the canvas does but costs more.
+- **Memory is the hard part.** A canvas sized to the page at the zoom (about 6000 × 8700 pixels at 4×) reaches about 1000 MB. Sizing canvases to the visible area fixed panning but not zooming: the re-render after each zoom still peaks at about 1200 MB, and the redraw flickers. Other developers report the same blur and memory issues ([Apple forums](https://developer.apple.com/forums/thread/698317), [Photoslop](https://github.com/CryptoJones/Photoslop/pull/434)).
+- **GoodNotes shows it's possible:** soft while pinching, then a snap to sharp. It may not use `PKCanvasView` for rendering finished ink at all.
+- Ideas not yet tried: re-render only the canvas on screen, not its neighbours; render finished ink ourselves (tiled, at the zoom) and use `PKCanvasView` only for the stroke being drawn; cap zoom lower (for example 2.5×) for sharp rendering.
+- Rules worth keeping for any re-render approach: re-render only when the zoom actually changed; never during a stroke; the re-render must not count as an edit or reach undo; keep the content under the fingers in place on release; soft limits at min and max zoom.
+- ZoomLab (branch `phase1-zoom-lab`) has all five modes, live memory and frame-stall readouts, and a scripted pinch for the Simulator.
 
 ### Gestures
 
@@ -115,7 +145,7 @@ Notebooks/
 
 ## Phases
 
-1. **Zoom test (throwaway).** 2–3 page canvases in a zooming, sideways-paging container, on a real iPad. Measure ink sharpness when zoomed, stroke delay (including first stroke, see `TODO.md`) and memory. Choose plain scaling or the canvas `zoomScale` approach.
+1. **Zoom test (throwaway). Done: scale view chosen, sharp zoom parked; see "Chosen approach".** 2–3 page canvases in a zooming, sideways-paging container, on a real iPad. Measure ink sharpness when zoomed, stroke delay (including first stroke, see `TODO.md`) and memory. Choose plain scaling or the canvas `zoomScale` approach.
 2. **Model split.** Split `InkpadModel` into the notebook level and page level. Still one page on screen. No visible change.
 3. **Notebook storage.** The notebook package format, saving per page, migrating the existing drawing, fixing A4 page coordinates.
 4. **Paging and gestures.** Sideways paging, one-finger navigation with palm filters, pinch to zoom, resetting to fit on page change, swipe-and-hold "+", the shared undo history across pages. Remove "Move page" mode. Draw the grid per page.
@@ -130,3 +160,4 @@ Notebooks/
 - Vector ink in PDF export.
 - Two-fingers-only navigation setting (only if testing calls for it).
 - Lasso across pages.
+- Sharp ink when zoomed in (see "Parked: sharp ink when zoomed").
