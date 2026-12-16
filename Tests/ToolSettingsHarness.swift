@@ -29,10 +29,12 @@ enum ToolSettingsHarness {
         expect(settings.classicWidthIndex == 1 && settings.eraserWidth == 55, "Classic should default to its medium width")
         settings.eraserKind = .deleteLine
 
-        expect(WritingTool.ballpen.colors == [.black, .blue, .green, .red], "ballpen palette order")
-        expect(WritingTool.fountainPen.colors == [.black, .blue, .green, .red], "fountain pen palette order")
+        expect(WritingTool.ballpen.colors == [.black, .blue, .cyan, .green, .lightGreen, .red, .yellow, .white], "ballpen palette order")
+        expect(WritingTool.fountainPen.colors == WritingTool.ballpen.colors, "fountain pen shares the ballpen palette")
         expect(WritingTool.marker.colors == [.yellow, .red, .blue, .green], "marker palette order")
-        expect(InkColor.allCases == [.black, .blue, .green, .red, .yellow], "stable swatch order")
+        expect(InkColor.allCases == [.black, .blue, .cyan, .green, .lightGreen, .red, .yellow, .white], "stable swatch order")
+        expect(WritingTool.marker.widths == [32, 44, 60], "marker widths start at the former maximum")
+        expect(settings.selection(for: .marker).widthIndex == 0, "marker defaults to its thinnest width")
         expect(WritingTool.allCases.map(\.inkType) == [.monoline, .fountainPen, .marker], "native ink type mapping")
 
         for tool in WritingTool.allCases {

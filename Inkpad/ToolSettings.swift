@@ -23,14 +23,14 @@ enum WritingTool: String, CaseIterable, Identifiable {
     }
 
     var colors: [InkColor] {
-        self == .marker ? [.yellow, .red, .blue, .green] : [.black, .blue, .green, .red]
+        self == .marker ? [.yellow, .red, .blue, .green] : [.black, .blue, .cyan, .green, .lightGreen, .red, .yellow, .white]
     }
 
     var widths: [CGFloat] {
         switch self {
         case .ballpen: [1.3, 2, 3.5]
         case .fountainPen: [2.5, 4, 7]
-        case .marker: [12, 20, 32]
+        case .marker: [32, 44, 60]
         }
     }
 
@@ -41,18 +41,19 @@ enum WritingTool: String, CaseIterable, Identifiable {
         switch self {
         case .ballpen: [3.3, 4.0, 5.5]
         // Snapping is off for these. Measured sizes, should it be turned back on:
-        // fountain pen [3.54, 4.44, 6.16], marker [8.23, 13.78, 22.28].
+        // fountain pen [3.54, 4.44, 6.16] for widths 2.5/4/7; marker 22.28 for width 32
+        // (8.23 and 13.78 for the former 12 and 20; 44 and 60 not measured).
         case .fountainPen, .marker: nil
         }
     }
 }
 
 enum InkColor: String, CaseIterable, Identifiable {
-    case black, blue, green, red, yellow
+    case black, blue, cyan, green, lightGreen, red, yellow, white
 
     var id: String { rawValue }
 
-    var name: String { rawValue.capitalized }
+    var name: String { self == .lightGreen ? "Light green" : rawValue.capitalized }
 }
 
 enum EraserKind: String, CaseIterable, Identifiable {
@@ -74,7 +75,7 @@ struct ToolSettings {
 
     private var ballpen = WritingSelection(color: .black, widthIndex: 0)
     private var fountainPen = WritingSelection(color: .black, widthIndex: 0)
-    private var marker = WritingSelection(color: .yellow, widthIndex: 1)
+    private var marker = WritingSelection(color: .yellow, widthIndex: 0)
 
     private(set) var activeMode: CanvasMode = .writing(.ballpen)
     private(set) var lastWritingTool: WritingTool = .ballpen

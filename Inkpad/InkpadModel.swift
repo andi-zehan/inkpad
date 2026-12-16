@@ -7,9 +7,12 @@ extension InkColor {
         return switch self {
         case .black: .black
         case .blue: UIColor(red: 0.20, green: 0.40, blue: 0.74, alpha: 1)
+        case .cyan: UIColor(red: 0.08, green: 0.64, blue: 0.78, alpha: 1)
         case .green: UIColor(red: 0.16, green: 0.45, blue: 0.33, alpha: 1)
+        case .lightGreen: UIColor(red: 0.42, green: 0.76, blue: 0.28, alpha: 1)
         case .red: UIColor(red: 0.73, green: 0.32, blue: 0.27, alpha: 1)
         case .yellow: UIColor(red: 0.96, green: 0.75, blue: 0.20, alpha: 1)
+        case .white: .white
         }
     }
 
@@ -20,7 +23,7 @@ extension InkColor {
         case .red: UIColor(red: 0.96, green: 0.32, blue: 0.34, alpha: 1)
         case .blue: UIColor(red: 0.26, green: 0.60, blue: 0.96, alpha: 1)
         case .green: UIColor(red: 0.25, green: 0.78, blue: 0.47, alpha: 1)
-        case .black: uiColor
+        default: uiColor
         }
     }
 }

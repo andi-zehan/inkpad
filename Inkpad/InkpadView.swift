@@ -5,6 +5,7 @@ import SwiftUI
 struct InkpadView: View {
     @ObservedObject var model: InkpadModel
     @StateObject private var editor = EditorState()
+    @Namespace private var glassNamespace
 
     var body: some View {
         ZStack {
@@ -18,20 +19,26 @@ struct InkpadView: View {
                     .font(.subheadline)
                     .multilineTextAlignment(.center)
                     .padding(16)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                    .panelBackground(RoundedRectangle(cornerRadius: 16))
                     .padding(24)
             }
         }
         .overlay(alignment: .top) {
-            VStack(spacing: 8) {
-                toolbar
-                if let strip = model.openStrip { optionStrip(strip) }
-                if model.mode == .lasso && model.openStrip != .clearPage { selectionBar }
-                if editor.awaitingPastePoint && model.openStrip != .clearPage { Text("Tap where you want to paste with Apple Pencil")
-                    .font(.system(size: 13, weight: .medium))
-                    .padding(9)
-                    .background(.regularMaterial, in: Capsule()) }
+            GlassGroup(spacing: 8) {
+                VStack(spacing: 8) {
+                    toolbar
+                    if let strip = model.openStrip { optionStrip(strip) }
+                    if model.mode == .lasso && model.openStrip != .clearPage { selectionBar }
+                    if editor.awaitingPastePoint && model.openStrip != .clearPage { Text("Tap where you want to paste with Apple Pencil")
+                        .font(.system(size: 13, weight: .medium))
+                        .padding(9)
+                        .panelBackground(Capsule(), id: "paste", in: glassNamespace) }
+                }
             }
+                // Animating these lets the glass strips flow out of the toolbar and back.
+                .animation(.smooth(duration: 0.35), value: model.openStrip)
+                .animation(.smooth(duration: 0.35), value: model.mode == .lasso)
+                .animation(.smooth(duration: 0.35), value: editor.awaitingPastePoint)
                 .disabled(model.hasUnreadableDrawing)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 8)
@@ -65,12 +72,7 @@ struct InkpadView: View {
             toolbarContent(compact: true)
         }
         .padding(7)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 19, style: .continuous)
-                .strokeBorder(.black.opacity(0.06), lineWidth: 1)
-        }
-        .shadow(color: .black.opacity(0.09), radius: 12, y: 4)
+        .panelBackground(RoundedRectangle(cornerRadius: 19, style: .continuous), id: "toolbar", in: glassNamespace)
     }
 
     private func toolbarContent(compact: Bool) -> some View {
@@ -104,9 +106,7 @@ struct InkpadView: View {
             if !compact { divider }
 
             Button { model.toggleStrip(.colors) } label: {
-                Circle()
-                    .fill(Color(uiColor: model.writingSelection.color.uiColor(for: model.writingTool)))
-                    .frame(width: 22, height: 22)
+                ColorSwatch(color: Color(uiColor: model.writingSelection.color.uiColor(for: model.writingTool)), size: 22)
                     .frame(width: 44, height: 44)
                     .opacity(colorAvailable ? 1 : 0.58)
                     .contentShape(Rectangle())
@@ -185,25 +185,19 @@ struct InkpadView: View {
                 }
             case .colors:
                 HStack(spacing: 4) {
-                    ForEach(InkColor.allCases) { color in
+                    ForEach(model.writingTool.colors) { color in
                         Button { model.selectColor(color) } label: {
-                            Circle()
-                                .fill(Color(uiColor: color.uiColor(for: model.writingTool)))
-                                .frame(width: 24, height: 24)
+                            ColorSwatch(color: Color(uiColor: color.uiColor(for: model.writingTool)), size: 24)
                                 .frame(width: 52, height: 52)
                                 .overlay {
                                     Circle()
                                         .strokeBorder(model.writingSelection.color == color ? Color.primary : .clear, lineWidth: 2)
                                         .frame(width: 34, height: 34)
                                 }
-                                .opacity(model.settings.isColorAvailable(color) ? 1 : 0.58)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .disabled(!model.settings.isColorAvailable(color))
-                        .overlay { if !model.settings.isColorAvailable(color) { UnavailableSlash().allowsHitTesting(false) } }
                         .accessibilityLabel("\(color.name) ink")
-                        .accessibilityValue(model.settings.isColorAvailable(color) ? "Available" : "Unavailable")
                         .accessibilityAddTraits(model.writingSelection.color == color ? .isSelected : [])
                     }
                 }
@@ -225,36 +219,29 @@ struct InkpadView: View {
                     }
                 }
             case .eraser:
-                VStack(spacing: 4) {
-                    HStack(spacing: 4) {
-                        ForEach(EraserKind.allCases) { kind in
-                            Button { model.selectEraserKind(kind) } label: {
-                                VStack(spacing: 3) {
-                                    Image(systemName: kind == .deleteLine ? "eraser.line.dashed" : "eraser")
-                                        .font(.system(size: 19, weight: .medium))
-                                        .frame(height: 23)
-                                    Text(kind.name).font(.system(size: 11, weight: .medium))
-                                }
-                                .frame(width: 84, height: 55)
-                                .background(model.settings.eraserKind == kind ? Color.blue.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 11))
-                                .contentShape(Rectangle())
+                HStack(spacing: 4) {
+                    ForEach(EraserKind.allCases) { kind in
+                        Button { model.selectEraserKind(kind) } label: {
+                            VStack(spacing: 3) {
+                                Image(systemName: kind == .deleteLine ? "eraser.line.dashed" : "eraser")
+                                    .font(.system(size: 19, weight: .medium))
+                                    .frame(height: 23)
+                                Text(kind.name).font(.system(size: 11, weight: .medium))
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(model.settings.eraserKind == kind ? .isSelected : [])
+                            .frame(width: 84, height: 55)
+                            .background(model.settings.eraserKind == kind ? Color.blue.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 11))
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(model.settings.eraserKind == kind ? .isSelected : [])
                     }
-                    Button { model.toggleStrip(.widths) } label: {
-                        Text("Eraser size: \(Int(model.settings.eraserWidth)) pt")
-                            .font(.system(size: 12, weight: .medium))
-                            .frame(minHeight: 36)
-                    }
-                    .buttonStyle(.plain)
-                    Toggle("Return to \(model.writingTool.name)", isOn: Binding(
+                    Toggle("Auto-deselect", isOn: Binding(
                         get: { model.returnToWritingAfterErase },
                         set: { model.setReturnToWritingAfterErase($0) }
                     ))
                     .font(.system(size: 12))
                     .toggleStyle(CheckmarkToggleStyle())
+                    .padding(.horizontal, 8)
                     .accessibilityLabel("Return to \(model.writingTool.name) after one eraser stroke")
                 }
             case .clearPage:
@@ -279,9 +266,7 @@ struct InkpadView: View {
             }
         }
         .padding(7)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(.black.opacity(0.06), lineWidth: 1) }
-        .shadow(color: .black.opacity(0.09), radius: 10, y: 4)
+        .panelBackground(RoundedRectangle(cornerRadius: 16), id: "strip", in: glassNamespace)
     }
 
     private var selectionBar: some View {
@@ -309,8 +294,7 @@ struct InkpadView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
-        .background(.regularMaterial, in: Capsule())
-        .shadow(color: .black.opacity(0.08), radius: 8, y: 3)
+        .panelBackground(Capsule(), id: "selection", in: glassNamespace)
     }
 
     private func selectionAction(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
@@ -400,6 +384,52 @@ private struct CheckmarkToggleStyle: ToggleStyle {
         }
         .buttonStyle(.plain)
         .accessibilityValue(configuration.isOn ? "Checked" : "Unchecked")
+    }
+}
+
+private extension View {
+    /// The one look shared by the toolbar and every strip and hint below it: Liquid Glass on
+    /// iOS 26 and later (morphing between panels that share a namespace), frosted material before.
+    @ViewBuilder
+    func panelBackground<S: InsettableShape>(_ shape: S, id: String? = nil, in namespace: Namespace.ID? = nil) -> some View {
+        if #available(iOS 26.0, *) {
+            if let id, let namespace {
+                glassEffect(.regular, in: shape).glassEffectID(id, in: namespace)
+            } else {
+                glassEffect(.regular, in: shape)
+            }
+        } else {
+            background(.regularMaterial, in: shape)
+                .overlay { shape.strokeBorder(.black.opacity(0.07), lineWidth: 1) }
+                .shadow(color: .black.opacity(0.09), radius: 10, y: 4)
+        }
+    }
+}
+
+/// Groups glass panels so they can blend and morph into each other (iOS 26 and later).
+private struct GlassGroup<Content: View>: View {
+    let spacing: CGFloat
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) { content }
+        } else {
+            content
+        }
+    }
+}
+
+/// A color dot with a faint rim so light inks (white, yellow) stay visible on the toolbar.
+private struct ColorSwatch: View {
+    let color: Color
+    let size: CGFloat
+
+    var body: some View {
+        Circle()
+            .fill(color)
+            .overlay { Circle().strokeBorder(.black.opacity(0.18), lineWidth: 1) }
+            .frame(width: size, height: size)
     }
 }
 
