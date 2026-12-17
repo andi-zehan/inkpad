@@ -23,6 +23,16 @@ final class LibraryModel: ObservableObject {
     /// notebook returns to the folder it was opened from.
     @Published var path: [UUID] = []
     @Published var errorMessage: String?
+    /// The note at the bottom of the library after a change that took something out of
+    /// view, with an Undo button.
+    @Published var banner: LibraryBanner?
+    /// Library changes that can be undone, newest last, and those undone that can be redone.
+    /// Kept until Inkpad quits, or until something is removed from Recently Deleted for good.
+    @Published private(set) var undoStack: [LibraryChange] = []
+    @Published private(set) var redoStack: [LibraryChange] = []
+
+    /// Stands for Recently Deleted in `path`.
+    static let recentlyDeletedID = UUID(uuidString: "00000000-0000-0000-0000-000000000000")!
 
     let covers = LibraryCovers()
     private let store: LibraryStore
@@ -38,7 +48,8 @@ final class LibraryModel: ObservableObject {
         do {
             let opened = try store.open()
             manifest = opened.manifest
-            for id in opened.manifest.notebookIDs { refreshSummary(id) }
+            purgeExpired()
+            for id in opened.manifest.notebookIDs + opened.manifest.deletedNotebookIDs { refreshSummary(id) }
             // The first launch goes straight into the migrated drawing; later launches
             // reopen the notebook that was open when Inkpad quit.
             let last = opened.migrated ?? UserDefaults.standard.string(forKey: Self.lastOpenKey).flatMap(UUID.init)
@@ -56,6 +67,9 @@ final class LibraryModel: ObservableObject {
     func items(in folder: UUID?) -> [LibraryItem] { manifest?.items(in: folder) ?? [] }
 
     func folder(_ id: UUID) -> LibraryFolder? { manifest?.folder(id) }
+
+    /// Recently Deleted, newest first.
+    var deletedItems: [DeletedItem] { (manifest?.deleted ?? []).reversed() }
 
     var allFolders: [(folder: LibraryFolder, depth: Int)] { manifest?.allFolders ?? [] }
 
@@ -83,6 +97,9 @@ final class LibraryModel: ObservableObject {
     func nameClashes(moving item: LibraryItem, to folder: UUID?) -> Bool {
         isNameTaken(name(of: item), kind: item.kind, in: folder, excluding: item.id)
     }
+
+    var canUndo: Bool { !undoStack.isEmpty }
+    var canRedo: Bool { !redoStack.isEmpty }
 
     func name(of item: LibraryItem) -> String {
         switch item {
@@ -169,37 +186,44 @@ final class LibraryModel: ObservableObject {
     func createNotebook(name: String, orientation: PageOrientation, in folder: UUID?) {
         let name = cleaned(name, default: newNotebookName(in: folder))
         guard !refuseTaken(name, kind: .notebook, in: folder) else { return }
-        change("The notebook could not be created.") { manifest in
+        var created: UUID?
+        let done = change("The notebook could not be created.") { manifest in
             let id = try store.createNotebook(name: name, orientation: orientation,
                                               in: folder, library: &manifest)
             refreshSummary(id)
-            return { self.open(id) }
+            created = id
+        }
+        if done, let created {
+            record(.created(created, name: name))
+            open(created)
         }
     }
 
-    func createFolder(name: String, in folder: UUID?) {
+    func createFolder(name: String, color: FolderColor, in folder: UUID?) {
         let name = cleaned(name, default: newFolderName(in: folder))
         guard !refuseTaken(name, kind: .folder, in: folder) else { return }
-        change("The folder could not be created.") { manifest in
-            _ = try store.createFolder(name: name, in: folder, library: &manifest)
-            return nil
+        var created: UUID?
+        if change("The folder could not be created.", { manifest in
+            created = try store.createFolder(name: name, color: color, in: folder, library: &manifest)
+        }), let created {
+            record(.created(created, name: name))
         }
     }
 
     func rename(_ item: LibraryItem, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
+        let old = self.name(of: item)
+        guard !name.isEmpty, name != old else { return }
         guard !refuseTaken(name, kind: item.kind, in: parent(of: item.id), excluding: item.id) else { return }
-        change("The name could not be changed.") { manifest in
-            switch item {
-            case .notebook(let id):
-                try store.notebookStore(id).rename(to: name)
-                refreshSummary(id)
-            case .folder(let folder):
-                try store.renameFolder(folder.id, to: name, library: &manifest)
-            }
-            return nil
+        if apply(.renamed(item, from: old, to: name), undoing: false) {
+            record(.renamed(item, from: old, to: name))
         }
+    }
+
+    func recolor(_ folder: LibraryFolder, to color: FolderColor) {
+        guard folder.color != color else { return }
+        let change = LibraryChange.recolored(folder.id, from: folder.color, to: color)
+        if apply(change, undoing: false) { record(change) }
     }
 
     func move(_ item: LibraryItem, to folder: UUID?) {
@@ -207,36 +231,169 @@ final class LibraryModel: ObservableObject {
             errorMessage = "“\(name(of: item))” could not be moved: the folder already has \(item.kind.article) with that name."
             return
         }
-        change("The item could not be moved.") { manifest in
-            try store.move(item.id, to: folder, library: &manifest)
-            return nil
+        guard let from = manifest?.location(of: item.id) else { return }
+        let change = LibraryChange.moved(item.id, name: name(of: item), fromParent: from.parent, fromIndex: from.index, to: folder)
+        if apply(change, undoing: false) {
+            record(change)
+            show("Moved “\(name(of: item))” to \(folderName(folder))")
         }
     }
 
+    /// Moves an item to Recently Deleted.
     func delete(_ item: LibraryItem) {
+        let change = LibraryChange.deleted(item.id, name: name(of: item))
+        if apply(change, undoing: false) {
+            record(change)
+            show("Moved “\(name(of: item))” to Recently Deleted")
+        }
+    }
+
+    /// Puts an item from Recently Deleted back where it was.
+    func recover(_ id: UUID) {
+        guard let entry = manifest?.deletedItem(id) else { return }
+        let name = name(of: entry.item)
+        let change = LibraryChange.recovered(id, name: name)
+        if apply(change, undoing: false) {
+            record(change)
+            show("Recovered “\(name)” to \(folderName(manifest?.parent(of: id)))")
+        }
+    }
+
+    /// Removes an item from Recently Deleted for good. Can't be undone.
+    func deleteNow(_ id: UUID) {
+        purge("The item could not be deleted.") { $0.item.id == id }
+    }
+
+    /// Removes everything in Recently Deleted for good. Can't be undone.
+    func emptyRecentlyDeleted() {
+        purge("Recently Deleted could not be emptied.") { _ in true }
+    }
+
+    /// Removes what has been in Recently Deleted for 30 days. Run at launch and whenever
+    /// Inkpad comes back to the foreground.
+    func purgeExpired() {
+        let now = Date()
+        purge(nil) { $0.expires <= now }
+    }
+
+    func undo() {
+        guard let change = undoStack.popLast() else { return }
+        banner = nil
+        if apply(change, undoing: true) { redoStack.append(change) } else { forgetHistory() }
+    }
+
+    func redo() {
+        guard let change = redoStack.popLast() else { return }
+        banner = nil
+        if apply(change, undoing: false) { undoStack.append(change) } else { forgetHistory() }
+    }
+
+    private func record(_ change: LibraryChange) {
+        undoStack.append(change)
+        redoStack.removeAll()
+    }
+
+    private func forgetHistory() {
+        undoStack.removeAll()
+        redoStack.removeAll()
+    }
+
+    private func show(_ text: String) { banner = LibraryBanner(text: text) }
+
+    private func folderName(_ id: UUID?) -> String {
+        id.flatMap { folder($0) }.map { "“\($0.name)”" } ?? "Notebooks"
+    }
+
+    /// Makes a change, or takes it back. Every change, its undo and its redo go through here.
+    private func apply(_ change: LibraryChange, undoing: Bool) -> Bool {
+        switch change {
+        case .created(let id, _):
+            // Taking back a creation keeps what may have been written in it: it goes to
+            // Recently Deleted, and redo recovers it.
+            return undoing ? trash(id) : untrash(id)
+        case .deleted(let id, _):
+            return undoing ? untrash(id) : trash(id)
+        case .recovered(let id, _):
+            return undoing ? trash(id) : untrash(id)
+        case .renamed(let item, let from, let to):
+            let name = undoing ? from : to
+            return self.change("The name could not be changed.") { manifest in
+                switch item {
+                case .notebook(let id):
+                    try store.notebookStore(id).rename(to: name)
+                    refreshSummary(id)
+                case .folder(let folder):
+                    try store.renameFolder(folder.id, to: name, library: &manifest)
+                }
+            }
+        case .recolored(let id, let from, let to):
+            return self.change("The colour could not be changed.") { manifest in
+                try store.recolorFolder(id, to: undoing ? from : to, library: &manifest)
+            }
+        case .moved(let id, _, let fromParent, let fromIndex, let to):
+            return self.change("The item could not be moved.") { manifest in
+                if undoing {
+                    try store.move(id, to: fromParent, at: fromIndex, library: &manifest)
+                } else {
+                    try store.move(id, to: to, library: &manifest)
+                }
+            }
+        }
+    }
+
+    private func trash(_ id: UUID) -> Bool {
         change("The item could not be deleted.") { manifest in
-            try store.delete(item.id, library: &manifest)
-            for id in item.notebookIDs {
+            try store.trash(id, library: &manifest)
+        }
+    }
+
+    private func untrash(_ id: UUID) -> Bool {
+        change("The item could not be recovered.") { manifest in
+            let notebooks = manifest.deletedItem(id)?.item.notebookIDs ?? []
+            try store.recover(id, library: &manifest)
+            // A recovered notebook may have been given a free name.
+            for notebook in notebooks { refreshSummary(notebook) }
+        }
+    }
+
+    /// Removes items from Recently Deleted for good, and forgets the undo history, which
+    /// may refer to them. A nil `failure` fails silently (the automatic 30-day clean-up).
+    private func purge(_ failure: String?, where shouldPurge: (DeletedItem) -> Bool) {
+        guard var changed = manifest, changed.deleted.contains(where: shouldPurge) else { return }
+        do {
+            let purged = try store.purge(library: &changed, where: shouldPurge)
+            manifest = changed
+            for id in purged {
                 summaries[id] = nil
                 covers.set(nil, for: id)
             }
-            if case .folder(let folder) = item, let index = path.firstIndex(of: folder.id) {
-                path.removeSubrange(index...)
-            }
-            return nil
+            forgetHistory()
+            banner = nil
+        } catch {
+            if let failure { errorMessage = "\(failure) Please try again." }
         }
     }
 
-    /// Runs a change on a copy of the library and keeps it only if it was saved.
-    /// The change may return something to do once the library is updated.
-    private func change(_ failure: String, _ body: (inout LibraryManifest) throws -> (() -> Void)?) {
-        guard var changed = manifest else { return }
+    /// Runs a change on a copy of the library and keeps it only if it was saved. Afterwards,
+    /// folders that are gone (deleted, for instance) are closed. False if it failed.
+    @discardableResult
+    private func change(_ failure: String, _ body: (inout LibraryManifest) throws -> Void) -> Bool {
+        guard var changed = manifest else { return false }
         do {
-            let after = try body(&changed)
+            try body(&changed)
             manifest = changed
-            after?()
+            closeMissingFolders()
+            return true
         } catch {
             errorMessage = "\(failure) Please try again."
+            return false
+        }
+    }
+
+    private func closeMissingFolders() {
+        guard let manifest else { return }
+        if let index = path.firstIndex(where: { $0 != Self.recentlyDeletedID && manifest.folder($0) == nil }) {
+            path.removeSubrange(index...)
         }
     }
 
@@ -263,4 +420,19 @@ extension LibraryItem {
     var kind: NameKind {
         if case .folder = self { .folder } else { .notebook }
     }
+}
+
+/// One library change, with what's needed to take it back and make it again.
+enum LibraryChange {
+    case created(UUID, name: String)
+    case deleted(UUID, name: String)
+    case recovered(UUID, name: String)
+    case renamed(LibraryItem, from: String, to: String)
+    case recolored(UUID, from: FolderColor, to: FolderColor)
+    case moved(UUID, name: String, fromParent: UUID?, fromIndex: Int, to: UUID?)
+}
+
+struct LibraryBanner: Identifiable, Equatable {
+    let id = UUID()
+    let text: String
 }

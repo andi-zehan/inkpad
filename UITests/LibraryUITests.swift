@@ -1,6 +1,7 @@
 import XCTest
 
-/// The library: creating, renaming, moving and deleting notebooks and folders.
+/// The library: creating, renaming, recolouring, moving and deleting notebooks and folders,
+/// Recently Deleted, and undo and redo.
 final class LibraryUITests: XCTestCase {
     private var app: XCUIApplication!
 
@@ -40,11 +41,23 @@ final class LibraryUITests: XCTestCase {
         app.alerts.buttons["Rename"].tap()
     }
 
+    /// Moves it to Recently Deleted: no confirmation.
     private func delete(_ tile: XCUIElement) {
         menu(on: tile, choose: "Delete")
-        let confirm = app.alerts.buttons["Delete"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 3))
-        confirm.tap()
+    }
+
+    private func createFolder(_ name: String, color: String? = nil) {
+        app.navigationBars.buttons["New Folder"].tap()
+        let field = app.textFields["folderName"]
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        replaceText(in: field, with: name)
+        if let color { app.buttons[color].tap() }
+        app.buttons["Create"].tap()
+        XCTAssertTrue(folder(name).waitForExistence(timeout: 3))
+    }
+
+    private func deletedItem(_ name: String) -> XCUIElement {
+        app.buttons.matching(identifier: "deletedItem").matching(NSPredicate(format: "label == %@", name)).firstMatch
     }
 
     func testCreateRenameMoveAndDelete() {
@@ -52,19 +65,16 @@ final class LibraryUITests: XCTestCase {
         let folderName = "Folder \(tag)", notebookName = "Notes \(tag)", renamed = "Renamed \(tag)"
 
         // A folder, named when it's created.
-        app.navigationBars.buttons["New Folder"].tap()
-        let folderField = app.alerts.textFields.firstMatch
-        XCTAssertTrue(folderField.waitForExistence(timeout: 3))
-        replaceText(in: folderField, with: folderName)
-        app.alerts.buttons["Create"].tap()
-        XCTAssertTrue(folder(folderName).waitForExistence(timeout: 3))
+        createFolder(folderName)
 
         // A second folder can't take the same name, whatever its case.
         app.navigationBars.buttons["New Folder"].tap()
+        let folderField = app.textFields["folderName"]
         XCTAssertTrue(folderField.waitForExistence(timeout: 3))
         replaceText(in: folderField, with: folderName.lowercased())
-        XCTAssertFalse(app.alerts.buttons["Create"].isEnabled, "a duplicate folder name can't be created")
-        app.alerts.buttons["Cancel"].tap()
+        XCTAssertTrue(app.staticTexts["There is already a folder with this name here."].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["Create"].isEnabled, "a duplicate folder name can't be created")
+        app.buttons["Cancel"].tap()
 
         // A landscape notebook opens as soon as it's created.
         app.navigationBars.buttons["New Notebook"].tap()
@@ -110,5 +120,66 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(folder(folderName).waitForExistence(timeout: 3))
         delete(folder(folderName))
         XCTAssertTrue(folder(folderName).waitForNonExistence(timeout: 3))
+    }
+
+    func testRecentlyDeletedUndoAndColors() {
+        let tag = String(UUID().uuidString.prefix(4))
+        let name = "Bin \(tag)"
+
+        // A folder with a colour chosen at creation, recoloured later.
+        createFolder(name, color: "Green")
+        add(XCTAttachment(screenshot: app.screenshot()).named("green-folder"))
+        menu(on: folder(name), choose: "Color")
+        let purple = app.buttons["Purple"]
+        XCTAssertTrue(purple.waitForExistence(timeout: 3))
+        purple.tap()
+        add(XCTAttachment(screenshot: app.screenshot()).named("purple-folder"))
+
+        // Deleting needs no confirmation; the banner's Undo brings the folder back.
+        delete(folder(name))
+        XCTAssertTrue(folder(name).waitForNonExistence(timeout: 3), "the folder leaves the library")
+        let bannerUndo = app.buttons["bannerUndo"]
+        XCTAssertTrue(bannerUndo.waitForExistence(timeout: 3), "a banner offers Undo")
+        add(XCTAttachment(screenshot: app.screenshot()).named("delete-banner"))
+        bannerUndo.tap()
+        XCTAssertTrue(folder(name).waitForExistence(timeout: 3), "undo brings the folder back")
+
+        // Redo deletes it again, Undo in the toolbar brings it back, Redo once more.
+        let undo = app.navigationBars.buttons["Undo"], redo = app.navigationBars.buttons["Redo"]
+        redo.tap()
+        XCTAssertTrue(folder(name).waitForNonExistence(timeout: 3), "redo deletes again")
+        undo.tap()
+        XCTAssertTrue(folder(name).waitForExistence(timeout: 3), "toolbar undo brings it back")
+        redo.tap()
+        XCTAssertTrue(folder(name).waitForNonExistence(timeout: 3))
+
+        // It waits in Recently Deleted, at the end of the top level, and can be recovered.
+        let bin = app.buttons["recentlyDeleted"]
+        XCTAssertTrue(bin.waitForExistence(timeout: 3), "Recently Deleted appears at the top level")
+        add(XCTAttachment(screenshot: app.screenshot()).named("library-with-recently-deleted"))
+        bin.tap()
+        XCTAssertTrue(app.navigationBars["Recently Deleted"].waitForExistence(timeout: 3))
+        XCTAssertTrue(deletedItem(name).waitForExistence(timeout: 3))
+        XCTAssertEqual(deletedItem(name).value as? String, "30 days")
+        add(XCTAttachment(screenshot: app.screenshot()).named("recently-deleted"))
+        deletedItem(name).tap()
+        let recover = app.buttons["Recover"]
+        XCTAssertTrue(recover.waitForExistence(timeout: 3), "tapping a deleted item offers Recover")
+        recover.tap()
+        XCTAssertTrue(deletedItem(name).waitForNonExistence(timeout: 3), "the folder leaves Recently Deleted")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(folder(name).waitForExistence(timeout: 3), "the folder is back in the library")
+
+        // Delete Now removes it for good, after a confirmation.
+        delete(folder(name))
+        XCTAssertTrue(bin.waitForExistence(timeout: 3))
+        bin.tap()
+        XCTAssertTrue(deletedItem(name).waitForExistence(timeout: 3))
+        menu(on: deletedItem(name), choose: "Delete Now")
+        let confirm = app.alerts.buttons["Delete"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 3))
+        confirm.tap()
+        XCTAssertTrue(deletedItem(name).waitForNonExistence(timeout: 3), "Delete Now removes it")
+        XCTAssertFalse(app.navigationBars.buttons["Undo"].isEnabled, "Delete Now can't be undone")
     }
 }

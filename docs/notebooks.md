@@ -31,7 +31,9 @@ An infinite canvas was considered and **parked**. It's harder to build (an area 
 | Library | Several notebooks with folders, laid out like Files. Each cover shows the notebook's first page. |
 | Launch | Reopens the notebook that was open when Inkpad quit; if the library was showing, opens the library. The first launch opens the migrated notebook. |
 | Library order | Items keep the order stored in `library.json`; new and moved items go to the end. Folders can hold folders. |
-| Deleting | Notebooks and folders (with everything in them) can be deleted after a confirmation. Not undoable. |
+| Deleting | Delete moves a notebook or folder (with everything in it) to **Recently Deleted** without asking; a banner offers Undo. Recently Deleted is a grey folder with a trash badge at the end of the top level, shown while it has something in it. Its items show the days they have left, can't be opened, and offer Recover (back to their folder and position, or the top level if that folder is gone; a taken name gets a number) and Delete Now. Its toolbar has Empty. Items are removed for good after 30 days, checked at launch and whenever Inkpad comes to the foreground. Delete Now and Empty ask first and can't be undone. |
+| Undo | Create, rename, recolour, move, delete and recover are undoable in the library: Undo/Redo in the toolbar, ⌘Z/⇧⌘Z, and the banner after a move, delete or recover. Undoing a create moves the new item to Recently Deleted, so nothing written in it is lost. The history lasts until Inkpad quits and is cleared when anything is removed for good. It is separate from the editor's undo. |
+| Folder colours | Blue (default), green, yellow, orange or purple, chosen in the New Folder sheet or later by long-press → Color. |
 | Names | Notebooks and folders have names. Defaults are "Untitled" or the date for notebooks and "New Folder" for folders. Rename by long-press, then Rename. Within one folder, no two folders and no two notebooks may share a name (ignoring case and surrounding spaces); a folder and a notebook may. Create and Rename are disabled for a taken name, defaults get a number ("New Folder 2"), and Move disables destinations where the name is in use. Duplicates made before this rule are left alone. |
 | Input | **The Pencil edits, fingers navigate.** "Move page" mode is removed. |
 | Paper | The existing grid only, drawn inside each page and scaling with zoom. Other paper styles later. |
@@ -137,7 +139,7 @@ If accidental page turns still happen when testing on a real iPad, add a "Naviga
 
 ```
 Notebooks/
-  library.json                 // folders and the order of their contents
+  library.json                 // folders, the order of their contents, and Recently Deleted
   <notebook-uuid>.inkpad/
     notebook.json              // version, name, orientation, page order, timestamps
     pages/<page-uuid>.page     // the existing page format: drawing + photos
@@ -151,9 +153,9 @@ Notebooks/
 
 As built in phase 3 (`Inkpad/NotebookStore.swift`):
 
-- `library.json` was `{version: 1, notebooks: [id]}` in phase 3. Since phase 6 it is version 2: `{version, items}`, where each item is `{kind: "notebook", id}` or `{kind: "folder", id, name, created, items}`. A version 1 file is read and rewritten as version 2.
-- On every launch the library is repaired: packages not listed (a crash while creating one) are added at the top level, entries whose package is gone are dropped, and leftover `.deleting-<id>` folders are removed.
-- Deleting renames each package to `.deleting-<id>` first, then saves `library.json`, then removes the folders, so a crash never brings a deleted notebook back.
+- `library.json` was `{version: 1, notebooks: [id]}` in phase 3. Since phase 6 it is version 2: `{version, items}`, where each item is `{kind: "notebook", id}` or `{kind: "folder", id, name, created, items}`. A version 1 file is read and rewritten as version 2. Version 3 (2026-12-17) adds `color` to folders (missing or unknown reads as blue) and `deleted: [{item, parent, index, deleted}]` for Recently Deleted; version 1 and 2 files are rewritten as version 3. Deleted notebooks keep their packages in place until purged.
+- On every launch the library is repaired: packages not listed (a crash while creating one) are added at the top level, entries whose package is gone are dropped (in Recently Deleted too), and leftover `.deleting-<id>` folders are removed.
+- Removing from Recently Deleted for good renames each package to `.deleting-<id>` first, then saves `library.json`, then removes the folders, so a crash never brings a deleted notebook back.
 - `notebook.json` holds `version`, `id`, `name`, `orientation`, `pageWidth`, `pageHeight`, `pages` (order) and `created`. No modified date: saving a page never rewrites it. The library can use page file dates instead.
 - A page has no file until it is first saved. New notebooks are built in a `.creating-<id>` folder and moved into place.
 - Unreadable files, or a newer `version`, are reported and never overwritten: the notebook opens as one locked page and nothing saves. An unreadable page is locked on its own.

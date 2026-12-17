@@ -135,7 +135,7 @@ enum NotebookStoreHarness {
             expect(try Data(contentsOf: library.manifestURL) == garbage, "unreadable library.json is not replaced")
             expect(try packages(in: library.root).isEmpty, "no notebook is created over an unreadable library")
 
-            let newer = Data(#"{"version": 3, "items": []}"#.utf8)
+            let newer = Data(#"{"version": 4, "items": []}"#.utf8)
             try newer.write(to: library.manifestURL)
             threw = false
             do { _ = try library.open() } catch { threw = true }
@@ -160,7 +160,7 @@ enum NotebookStoreHarness {
             expect(try packages(in: library.root).isEmpty, "no notebook is created for an empty library")
         }
 
-        // Version 1 (no folders) is read and rewritten as version 2.
+        // Version 1 (no folders) is read and rewritten as the current version.
         do {
             let support = try makeTemporaryFolder()
             let library = LibraryStore(root: support.appendingPathComponent("Notebooks"), legacyDrawingURL: support.appendingPathComponent("none"))
@@ -171,7 +171,7 @@ enum NotebookStoreHarness {
             let opened = try library.open()
             expect(opened.manifest.items == ids.map(LibraryItem.notebook), "version 1 keeps its notebooks and order")
             let raw = try String(contentsOf: library.manifestURL, encoding: .utf8)
-            expect(raw.contains("\"version\" : 2") && raw.contains("\"kind\" : \"notebook\""), "version 1 is rewritten as version 2")
+            expect(raw.contains("\"version\" : 3") && raw.contains("\"kind\" : \"notebook\""), "version 1 is rewritten as version 3")
         }
 
         // Folders: create, nest, rename, move, and round-trip through library.json.
@@ -209,12 +209,97 @@ enum NotebookStoreHarness {
             let summary = try library.notebookStore(landscape).summary()
             expect(summary.pageCount == 1 && summary.firstPage != nil && summary.pageSize == PageSize.a4(.landscape), "summary reads the manifest")
 
-            // Deleting a folder deletes the notebooks in it, and nothing else.
-            try library.delete(maths, library: &manifest)
+            // Deleting a folder moves it, with its notebooks, to Recently Deleted; the packages stay.
+            try library.trash(maths, library: &manifest)
             expect(manifest.items.map(\.id) == [school] && manifest.notebookIDs.isEmpty, "a deleted folder takes its contents along")
-            expect(try packages(in: library.root).isEmpty, "deleted notebooks' packages are removed")
-            expect(!(try FileManager.default.contentsOfDirectory(atPath: library.root.path).contains { $0.hasPrefix(".deleting-") }), "nothing is left aside after a delete")
-            expect(try library.loadManifest() == manifest, "the delete is saved")
+            expect(Set(manifest.deletedNotebookIDs) == [landscape, first], "its notebooks are in Recently Deleted")
+            expect(try packages(in: library.root).count == 2, "deleting keeps the packages")
+            expect(try library.open().manifest == manifest, "reopening keeps Recently Deleted and doesn't recover its notebooks")
+
+            // Purging removes them for good, and nothing else.
+            try library.purge(library: &manifest) { $0.item.id == maths }
+            expect(manifest.deleted.isEmpty && manifest.items.map(\.id) == [school], "purging empties Recently Deleted")
+            expect(try packages(in: library.root).isEmpty, "purged notebooks' packages are removed")
+            expect(!(try FileManager.default.contentsOfDirectory(atPath: library.root.path).contains { $0.hasPrefix(".deleting-") }), "nothing is left aside after a purge")
+            expect(try library.loadManifest() == manifest, "the purge is saved")
+        }
+
+        // Folder colours: chosen at creation, changed later, saved; version 2 folders are blue.
+        do {
+            let support = try makeTemporaryFolder()
+            let library = LibraryStore(root: support.appendingPathComponent("Notebooks"), legacyDrawingURL: support.appendingPathComponent("none"))
+            var manifest = try library.open().manifest
+            let green = try library.createFolder(name: "G", color: .green, in: nil, library: &manifest)
+            let plain = try library.createFolder(name: "P", in: nil, library: &manifest)
+            expect(manifest.folder(green)?.color == .green && manifest.folder(plain)?.color == .blue, "folders get the chosen colour, blue by default")
+            try library.recolorFolder(plain, to: .purple, library: &manifest)
+            expect(try library.loadManifest()?.folder(plain)?.color == .purple, "a new colour is saved")
+
+            let id = UUID()
+            try Data(#"{"version": 2, "items": [{"kind": "folder", "id": "\#(id.uuidString)", "name": "Old", "created": "2026-01-01T00:00:00Z", "items": []}]}"#.utf8)
+                .write(to: library.manifestURL)
+            let old = try library.open().manifest
+            expect(old.folder(id)?.color == .blue && old.deleted.isEmpty, "a version 2 folder is blue and Recently Deleted is empty")
+            expect(try String(contentsOf: library.manifestURL, encoding: .utf8).contains("\"version\" : 3"), "version 2 is rewritten as version 3")
+
+            try Data(#"{"version": 3, "deleted": [], "items": [{"kind": "folder", "id": "\#(id.uuidString)", "name": "New", "created": "2026-01-01T00:00:00Z", "items": [], "color": "teal"}]}"#.utf8)
+                .write(to: library.manifestURL)
+            expect(try library.loadManifest()?.folder(id)?.color == .blue, "an unknown colour reads as blue instead of failing")
+        }
+
+        // Recently Deleted: items go back where they were, unless that's no longer possible.
+        do {
+            let support = try makeTemporaryFolder()
+            let library = LibraryStore(root: support.appendingPathComponent("Notebooks"), legacyDrawingURL: support.appendingPathComponent("none"))
+            var manifest = try library.open().manifest
+            let untitled = manifest.notebookIDs[0]
+            let folder = try library.createFolder(name: "F", in: nil, library: &manifest)
+            let a = try library.createNotebook(name: "A", orientation: .portrait, in: folder, library: &manifest)
+            let b = try library.createNotebook(name: "B", orientation: .portrait, in: folder, library: &manifest)
+            let c = try library.createNotebook(name: "C", orientation: .portrait, in: folder, library: &manifest)
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+            // Back to the same position in the same folder.
+            try library.trash(b, library: &manifest, now: now)
+            let entry = try expectValue(manifest.deletedItem(b), "the deleted notebook is listed")
+            expect(entry.parent == folder && entry.index == 1 && entry.deleted == now, "Recently Deleted remembers folder, position and date")
+            expect(manifest.items(in: folder).map(\.id) == [a, c], "the notebook leaves its folder")
+            expect(try library.recover(b, library: &manifest) == .some(folder), "recovery reports the folder")
+            expect(manifest.items(in: folder).map(\.id) == [a, b, c] && manifest.deleted.isEmpty, "a recovered notebook is back in its place")
+            expect(try library.recover(b, library: &manifest) == nil, "recovering something not deleted does nothing")
+
+            // A name taken meanwhile gets a number, and the package is renamed.
+            try library.trash(a, library: &manifest, now: now)
+            _ = try library.createNotebook(name: "a", orientation: .portrait, in: folder, library: &manifest)
+            try library.recover(a, library: &manifest)
+            expect(try library.notebookStore(a).summary().name == "A 2", "a recovered notebook whose name is taken gets a number")
+
+            // If the folder is gone, the item goes to the end of the top level.
+            try library.trash(c, library: &manifest, now: now)
+            try library.trash(folder, library: &manifest, now: now)
+            let destination = manifest.recoveryDestination(for: try expectValue(manifest.deletedItem(c), "c is deleted"))
+            expect(destination.parent == nil && destination.index == nil, "a deleted folder can't take its notebook back")
+            try library.recover(c, library: &manifest)
+            expect(manifest.items.map(\.id) == [untitled, c], "an item whose folder was deleted is recovered at the top level")
+
+            // A folder taken by name gets a number too, and keeps its contents.
+            _ = try library.createFolder(name: "f", in: nil, library: &manifest)
+            try library.recover(folder, library: &manifest)
+            expect(manifest.folder(folder)?.name == "F 2" && manifest.items(in: folder).count == 3, "a recovered folder gets a free name and keeps its contents")
+
+            // After 30 days, items are purged on their own.
+            try library.trash(untitled, library: &manifest, now: now)
+            try library.trash(folder, library: &manifest, now: now.addingTimeInterval(86_400))
+            expect(manifest.deletedItem(untitled)?.daysLeft(now: now) == 30, "a fresh item has 30 days left")
+            expect(manifest.deletedItem(untitled)?.daysLeft(now: now.addingTimeInterval(29.5 * 86_400)) == 1, "the last day shows 1 day left")
+            let purged = try library.purgeExpired(library: &manifest, now: now.addingTimeInterval(DeletedItem.keptFor))
+            expect(purged == [untitled] && manifest.deletedItem(folder) != nil, "only items deleted 30 days ago are purged")
+            expect(!FileManager.default.fileExists(atPath: library.notebookStore(untitled).url.path), "an expired notebook's package is removed")
+
+            // A deleted notebook whose package vanished is dropped, also inside a deleted folder.
+            try FileManager.default.removeItem(at: library.notebookStore(a).url)
+            let repaired = try library.open().manifest
+            expect(!repaired.deletedNotebookIDs.contains(a) && repaired.deletedItem(folder) != nil, "a vanished notebook leaves its deleted folder")
         }
 
         // Interrupted changes: an unlisted package is recovered, a vanished one dropped,

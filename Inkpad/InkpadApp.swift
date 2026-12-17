@@ -21,6 +21,7 @@ struct InkpadApp: App {
             .preferredColorScheme(.light)
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { library.saveOpenNotebook() }
+                if phase == .active { library.purgeExpired() }
             }
         }
     }

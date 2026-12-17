@@ -35,29 +35,40 @@ struct NotebookManifest: Codable, Equatable {
     var pageSize: CGSize { CGSize(width: pageWidth, height: pageHeight) }
 }
 
-/// `library.json`: folders and the order of their contents. Notebook names live in each
-/// notebook's own `notebook.json`; folder names live here.
+/// `library.json`: folders and the order of their contents, and what is in Recently Deleted.
+/// Notebook names live in each notebook's own `notebook.json`; folder names live here.
 struct LibraryManifest: Codable, Equatable {
-    static let currentVersion = 2
+    static let currentVersion = 3
 
     var version: Int
     var items: [LibraryItem]
+    /// Recently Deleted, oldest first. Their notebook packages stay on disk until purged.
+    var deleted: [DeletedItem]
 
-    init(version: Int = currentVersion, items: [LibraryItem]) {
+    init(version: Int = currentVersion, items: [LibraryItem], deleted: [DeletedItem] = []) {
         self.version = version
         self.items = items
+        self.deleted = deleted
     }
 
-    private enum CodingKeys: String, CodingKey { case version, items, notebooks }
+    private enum CodingKeys: String, CodingKey { case version, items, deleted, notebooks }
 
-    /// Reads version 2, and version 1 (`{version, notebooks: [id]}`, no folders) as a library
-    /// with every notebook at the top. Newer versions are refused.
+    /// Reads version 3, version 2 (no Recently Deleted, no folder colours) and version 1
+    /// (`{version, notebooks: [id]}`, no folders) as a library with every notebook at the top.
+    /// Newer versions are refused.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         version = try container.decode(Int.self, forKey: .version)
         switch version {
-        case 1: items = try container.decode([UUID].self, forKey: .notebooks).map(LibraryItem.notebook)
-        case Self.currentVersion: items = try container.decode([LibraryItem].self, forKey: .items)
+        case 1:
+            items = try container.decode([UUID].self, forKey: .notebooks).map(LibraryItem.notebook)
+            deleted = []
+        case 2:
+            items = try container.decode([LibraryItem].self, forKey: .items)
+            deleted = []
+        case Self.currentVersion:
+            items = try container.decode([LibraryItem].self, forKey: .items)
+            deleted = try container.decode([DeletedItem].self, forKey: .deleted)
         default: throw NotebookStoreError.unsupportedVersion(file: "library.json", version: version)
         }
     }
@@ -67,6 +78,7 @@ struct LibraryManifest: Codable, Equatable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(Self.currentVersion, forKey: .version)
         try container.encode(items, forKey: .items)
+        try container.encode(deleted, forKey: .deleted)
     }
 
     // MARK: Tree
@@ -93,8 +105,20 @@ struct LibraryManifest: Codable, Equatable {
         return search(items, parent: nil) ?? nil
     }
 
-    /// Every notebook in the library, in folders or not.
+    /// Where an item is: its folder (nil for the top level) and its position there.
+    func location(of id: UUID) -> (parent: UUID?, index: Int)? {
+        let parent = parent(of: id)
+        guard let index = items(in: parent).firstIndex(where: { $0.id == id }) else { return nil }
+        return (parent, index)
+    }
+
+    /// Every notebook in the library, in folders or not. Recently Deleted is not included.
     var notebookIDs: [UUID] { items.flatMap(\.notebookIDs) }
+
+    /// Every notebook in Recently Deleted, including those in deleted folders.
+    var deletedNotebookIDs: [UUID] { deleted.flatMap(\.item.notebookIDs) }
+
+    func deletedItem(_ id: UUID) -> DeletedItem? { deleted.first { $0.item.id == id } }
 
     /// Every folder with its depth, top-down in display order.
     var allFolders: [(folder: LibraryFolder, depth: Int)] {
@@ -107,11 +131,15 @@ struct LibraryManifest: Codable, Equatable {
         return walk(items, depth: 0)
     }
 
-    /// Appends an item to a folder (or the top level). False if the folder doesn't exist.
+    /// Puts an item into a folder (or the top level) at a position, or at the end for nil.
+    /// False if the folder doesn't exist.
     @discardableResult
-    mutating func insert(_ item: LibraryItem, into folder: UUID?) -> Bool {
-        guard let folder else { items.append(item); return true }
-        return Self.edit(folder, in: &items) { $0.items.append(item) }
+    mutating func insert(_ item: LibraryItem, into folder: UUID?, at index: Int? = nil) -> Bool {
+        func put(_ list: inout [LibraryItem]) {
+            list.insert(item, at: min(max(index ?? list.count, 0), list.count))
+        }
+        guard let folder else { put(&items); return true }
+        return Self.edit(folder, in: &items) { put(&$0.items) }
     }
 
     /// Takes an item (and everything in it) out of the library.
@@ -123,6 +151,50 @@ struct LibraryManifest: Codable, Equatable {
         Self.edit(id, in: &items) { $0.name = name }
     }
 
+    @discardableResult
+    mutating func recolorFolder(_ id: UUID, to color: FolderColor) -> Bool {
+        Self.edit(id, in: &items) { $0.color = color }
+    }
+
+    /// Moves an item, with everything in it, to the end of Recently Deleted, remembering
+    /// where it was.
+    @discardableResult
+    mutating func trash(_ id: UUID, now: Date) -> Bool {
+        guard let location = location(of: id), let item = remove(id) else { return false }
+        // Whole seconds, as library.json stores them.
+        let date = Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.down))
+        deleted.append(DeletedItem(item: item, parent: location.parent, index: location.index, deleted: date))
+        return true
+    }
+
+    /// Takes an item out of Recently Deleted, without putting it anywhere.
+    @discardableResult
+    mutating func removeDeleted(_ id: UUID) -> DeletedItem? {
+        guard let index = deleted.firstIndex(where: { $0.item.id == id }) else { return nil }
+        return deleted.remove(at: index)
+    }
+
+    /// Where a deleted item goes back to: its folder and position, or the end of the top
+    /// level if that folder is gone (deleted itself, for instance).
+    func recoveryDestination(for entry: DeletedItem) -> (parent: UUID?, index: Int?) {
+        guard let parent = entry.parent else { return (nil, entry.index) }
+        return folder(parent) != nil ? (parent, entry.index) : (nil, nil)
+    }
+
+    /// Drops a notebook from the library wherever it is: in a folder, in Recently Deleted,
+    /// or in a deleted folder. For notebooks whose package is gone.
+    mutating func forgetNotebook(_ id: UUID) {
+        if remove(id) != nil { return }
+        if removeDeleted(id) != nil { return }
+        for index in deleted.indices {
+            guard case .folder(var folder) = deleted[index].item else { continue }
+            if Self.remove(id, from: &folder.items) != nil {
+                deleted[index].item = .folder(folder)
+                return
+            }
+        }
+    }
+
     /// Whether an item can move into a folder: not into itself or a folder inside it.
     func canMove(_ id: UUID, to destination: UUID?) -> Bool {
         guard let item = Self.find(id, in: items) else { return false }
@@ -131,11 +203,11 @@ struct LibraryManifest: Codable, Equatable {
         return Self.find(destination, in: [item]) == nil
     }
 
-    /// Moves an item to the end of a folder (or the top level).
+    /// Moves an item to a position in a folder (or the top level), or to its end for nil.
     @discardableResult
-    mutating func move(_ id: UUID, to destination: UUID?) -> Bool {
+    mutating func move(_ id: UUID, to destination: UUID?, at index: Int? = nil) -> Bool {
         guard canMove(id, to: destination), let item = remove(id) else { return false }
-        return insert(item, into: destination)
+        return insert(item, into: destination, at: index)
     }
 
     private static func find(_ id: UUID, in items: [LibraryItem]) -> LibraryItem? {
@@ -197,11 +269,36 @@ enum LibraryNames {
     }
 }
 
+/// The colours a folder can have. Recently Deleted has its own grey, which isn't one of these.
+enum FolderColor: String, Codable, CaseIterable {
+    case blue, green, yellow, orange, purple
+}
+
 struct LibraryFolder: Codable, Equatable {
     var id: UUID
     var name: String
     var created: Date
     var items: [LibraryItem]
+    var color: FolderColor = .blue
+}
+
+/// An item in Recently Deleted, with where it came from.
+struct DeletedItem: Codable, Equatable {
+    static let keptFor: TimeInterval = 30 * 24 * 60 * 60
+
+    var item: LibraryItem
+    /// The folder it was deleted from; nil for the top level.
+    var parent: UUID?
+    /// Its position in that folder.
+    var index: Int
+    var deleted: Date
+
+    var expires: Date { deleted.addingTimeInterval(Self.keptFor) }
+
+    /// Whole days left before it is removed for good, at least 1 while it's still there.
+    func daysLeft(now: Date = Date()) -> Int {
+        max(1, Int((expires.timeIntervalSince(now) / 86_400).rounded(.up)))
+    }
 }
 
 /// An entry in the library: a notebook (named in its own package) or a folder.
@@ -223,7 +320,7 @@ enum LibraryItem: Codable, Equatable, Identifiable {
         }
     }
 
-    private enum CodingKeys: String, CodingKey { case kind, id, name, created, items }
+    private enum CodingKeys: String, CodingKey { case kind, id, name, created, items, color }
     private enum Kind: String, Codable { case notebook, folder }
 
     init(from decoder: Decoder) throws {
@@ -232,9 +329,12 @@ enum LibraryItem: Codable, Equatable, Identifiable {
         switch try container.decode(Kind.self, forKey: .kind) {
         case .notebook: self = .notebook(id)
         case .folder:
+            // No colour (version 2) or one this version doesn't know: blue.
+            let color = try container.decodeIfPresent(String.self, forKey: .color).flatMap(FolderColor.init) ?? .blue
             self = .folder(LibraryFolder(id: id, name: try container.decode(String.self, forKey: .name),
                                          created: try container.decode(Date.self, forKey: .created),
-                                         items: try container.decode([LibraryItem].self, forKey: .items)))
+                                         items: try container.decode([LibraryItem].self, forKey: .items),
+                                         color: color))
         }
     }
 
@@ -248,6 +348,7 @@ enum LibraryItem: Codable, Equatable, Identifiable {
             try container.encode(folder.name, forKey: .name)
             try container.encode(folder.created, forKey: .created)
             try container.encode(folder.items, forKey: .items)
+            try container.encode(folder.color, forKey: .color)
         }
     }
 }
@@ -438,7 +539,7 @@ struct LibraryStore {
     ///
     /// Later launches finish interrupted deletes, list notebook packages that the library
     /// lost track of (a crash while creating one) at the top level, and drop entries whose
-    /// package is gone. A version 1 library is rewritten as version 2.
+    /// package is gone, in Recently Deleted too. Older versions are rewritten as the current one.
     func open(now: Date = Date()) throws -> (manifest: LibraryManifest, migrated: UUID?) {
         guard var manifest = try loadManifest() else {
             let hasLegacy = FileManager.default.fileExists(atPath: legacyDrawingURL.path)
@@ -460,8 +561,8 @@ struct LibraryStore {
             guard name.hasSuffix(".\(NotebookStore.packageExtension)") else { return nil }
             return UUID(uuidString: String(name.dropLast(NotebookStore.packageExtension.count + 1)))
         })
-        let listed = manifest.notebookIDs
-        for id in listed where !onDisk.contains(id) { manifest.remove(id) }
+        let listed = manifest.notebookIDs + manifest.deletedNotebookIDs
+        for id in listed where !onDisk.contains(id) { manifest.forgetNotebook(id) }
         for id in onDisk.subtracting(listed).sorted(by: { $0.uuidString < $1.uuidString }) {
             manifest.insert(.notebook(id), into: nil)
         }
@@ -489,11 +590,11 @@ struct LibraryStore {
         return id
     }
 
-    func createFolder(name: String, in folder: UUID?, library manifest: inout LibraryManifest,
-                      now: Date = Date()) throws -> UUID {
+    func createFolder(name: String, color: FolderColor = .blue, in folder: UUID?,
+                      library manifest: inout LibraryManifest, now: Date = Date()) throws -> UUID {
         // Whole seconds, as library.json stores them.
         let created = Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.down))
-        let new = LibraryFolder(id: UUID(), name: name, created: created, items: [])
+        let new = LibraryFolder(id: UUID(), name: name, created: created, items: [], color: color)
         var changed = manifest
         if !changed.insert(.folder(new), into: folder) { changed.insert(.folder(new), into: nil) }
         try saveManifest(changed)
@@ -508,23 +609,84 @@ struct LibraryStore {
         manifest = changed
     }
 
-    func move(_ id: UUID, to destination: UUID?, library manifest: inout LibraryManifest) throws {
+    func recolorFolder(_ id: UUID, to color: FolderColor, library manifest: inout LibraryManifest) throws {
         var changed = manifest
-        guard changed.move(id, to: destination) else { return }
+        guard changed.recolorFolder(id, to: color) else { return }
         try saveManifest(changed)
         manifest = changed
     }
 
-    /// Deletes a notebook, or a folder with everything in it. Packages are first renamed out
-    /// of the way, so a crash midway never brings a deleted notebook back; the next launch
-    /// finishes removing them.
-    func delete(_ id: UUID, library manifest: inout LibraryManifest) throws {
+    func move(_ id: UUID, to destination: UUID?, at index: Int? = nil, library manifest: inout LibraryManifest) throws {
         var changed = manifest
-        guard let item = changed.remove(id) else { return }
+        guard changed.move(id, to: destination, at: index) else { return }
+        try saveManifest(changed)
+        manifest = changed
+    }
+
+    /// Moves a notebook, or a folder with everything in it, to Recently Deleted. Only
+    /// `library.json` changes; the packages stay where they are.
+    func trash(_ id: UUID, library manifest: inout LibraryManifest, now: Date = Date()) throws {
+        var changed = manifest
+        guard changed.trash(id, now: now) else { return }
+        try saveManifest(changed)
+        manifest = changed
+    }
+
+    /// Puts an item from Recently Deleted back where it was (see
+    /// `LibraryManifest.recoveryDestination`). If its name is taken there by now, it gets a
+    /// number: "Maths 2". Returns the folder it went to, or nil if it wasn't in Recently Deleted.
+    @discardableResult
+    func recover(_ id: UUID, library manifest: inout LibraryManifest) throws -> UUID?? {
+        var changed = manifest
+        guard let entry = changed.removeDeleted(id) else { return nil }
+        let destination = changed.recoveryDestination(for: entry)
+        let siblings = changed.items(in: destination.parent)
+        var item = entry.item
+        var renamed: (store: NotebookStore, old: String)?
+        switch item {
+        case .folder(var folder):
+            let names = siblings.compactMap { if case .folder(let other) = $0 { other.name } else { nil } }
+            folder.name = LibraryNames.unique(folder.name, among: names)
+            item = .folder(folder)
+        case .notebook(let notebook):
+            let store = notebookStore(notebook)
+            if let old = try? store.loadManifest().name {
+                let names = siblings.compactMap { sibling -> String? in
+                    guard case .notebook(let other) = sibling else { return nil }
+                    return try? notebookStore(other).loadManifest().name
+                }
+                let new = LibraryNames.unique(old, among: names)
+                if new != old {
+                    try store.rename(to: new)
+                    renamed = (store, old)
+                }
+            }
+        }
+        changed.insert(item, into: destination.parent, at: destination.index)
+        do {
+            try saveManifest(changed)
+        } catch {
+            if let renamed { try? renamed.store.rename(to: renamed.old) }
+            throw error
+        }
+        manifest = changed
+        return .some(destination.parent)
+    }
+
+    /// Removes items from Recently Deleted for good, with their notebooks. Packages are
+    /// first renamed out of the way, so a crash midway never brings a purged notebook back;
+    /// the next launch finishes removing them. Returns the notebooks removed.
+    @discardableResult
+    func purge(library manifest: inout LibraryManifest, where shouldPurge: (DeletedItem) -> Bool) throws -> [UUID] {
+        var changed = manifest
+        let purged = changed.deleted.filter(shouldPurge)
+        guard !purged.isEmpty else { return [] }
+        changed.deleted.removeAll(where: shouldPurge)
+        let notebooks = purged.flatMap(\.item.notebookIDs)
         let manager = FileManager.default
         var parked: [(from: URL, to: URL)] = []
         do {
-            for notebook in item.notebookIDs {
+            for notebook in notebooks {
                 let package = notebookStore(notebook).url
                 guard manager.fileExists(atPath: package.path) else { continue }
                 let aside = root.appendingPathComponent("\(Self.deletingPrefix)\(notebook.uuidString)", isDirectory: true)
@@ -538,5 +700,12 @@ struct LibraryStore {
         }
         manifest = changed
         for move in parked { try? manager.removeItem(at: move.to) }
+        return notebooks
+    }
+
+    /// Removes what has been in Recently Deleted for 30 days.
+    @discardableResult
+    func purgeExpired(library manifest: inout LibraryManifest, now: Date = Date()) throws -> [UUID] {
+        try purge(library: &manifest) { $0.expires <= now }
     }
 }
