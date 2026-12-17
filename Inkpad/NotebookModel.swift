@@ -282,6 +282,9 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
     /// False when the notebook, or one of its pages, could not be opened.
     var canExport: Bool { store != nil && !pages.contains(where: \.hasUnreadableDrawing) }
 
+    /// False when the notebook, or the page on screen, could not be opened.
+    var canExportCurrentPage: Bool { store != nil && !currentPage.hasUnreadableDrawing }
+
     /// Moves a page to `destination`, its index once moved. The page on screen stays on screen.
     func movePage(from source: Int, to destination: Int) {
         guard store != nil, pages.indices.contains(source), pages.indices.contains(destination), source != destination

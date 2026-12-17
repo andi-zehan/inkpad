@@ -135,16 +135,6 @@ final class LibraryModel: ObservableObject {
         if saved != nil, let png = image.pngData() { try? notebook.saveThumbnail(first, png: png) }
     }
 
-    /// A closed notebook as a PDF, loading its pages from disk one at a time.
-    func exportPDF(_ id: UUID) throws -> PDFFile {
-        let notebook = store.notebookStore(id)
-        let manifest = try notebook.loadManifest()
-        return try PDFExport.make(name: manifest.name, pageSize: manifest.pageSize, pageCount: manifest.pages.count) { index in
-            let saved = try notebook.loadPage(manifest.pages[index])
-            return (saved?.drawing ?? PKDrawing(), saved?.photos ?? [])
-        }
-    }
-
     private func refreshSummary(_ id: UUID) {
         summaries[id] = try? store.notebookStore(id).summary()
     }

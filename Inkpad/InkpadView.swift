@@ -86,10 +86,19 @@ private struct NotebookEditorView: View {
                 await MainActor.run { notebook.addPhoto(image, toPageID: targetPageID); editor.pickedPhoto = nil }
             }
         }
-        .fileExporter(isPresented: Binding(get: { editor.exportedPDF != nil }, set: { if !$0 { editor.exportedPDF = nil } }),
-                      document: editor.exportedPDF, contentType: .pdf,
-                      defaultFilename: editor.exportedPDF?.name) { result in
-            if case .failure(let error) = result { notebook.errorMessage = "The PDF could not be saved. \(error.localizedDescription)" }
+        .fileExporter(isPresented: Binding(get: { editor.exportedFile != nil }, set: { if !$0 { editor.exportedFile = nil } }),
+                      document: editor.exportedFile, contentType: editor.exportedFile?.contentType ?? .pdf,
+                      defaultFilename: editor.exportedFile?.name) { result in
+            if case .failure(let error) = result { notebook.errorMessage = "The file could not be saved. \(error.localizedDescription)" }
+        }
+        // A second Save dialog, for several files at once, on its own view: two on one view
+        // don't both work.
+        .background {
+            Color.clear
+                .fileExporter(isPresented: Binding(get: { editor.exportedFiles != nil }, set: { if !$0 { editor.exportedFiles = nil } }),
+                              documents: editor.exportedFiles ?? [], contentType: .png) { result in
+                    if case .failure(let error) = result { notebook.errorMessage = "The images could not be saved. \(error.localizedDescription)" }
+                }
         }
         .onChange(of: notebook.mode) { _, _ in editor.awaitingPastePoint = false }
         .preferredColorScheme(.light)
@@ -119,8 +128,15 @@ private struct NotebookEditorView: View {
                     }
                     .disabled(page.hasUnreadableDrawing)
                     if !compact {
-                        toolButton("Export PDF", symbol: "arrow.up.doc", selected: false) { exportPDF() }
-                            .disabled(page.hasUnreadableDrawing || !notebook.canExport)
+                        Menu { exportMenuItems } label: {
+                            Image(systemName: "arrow.up.doc")
+                                .font(.system(size: 18, weight: .medium))
+                                .frame(width: 44, height: 44)
+                                .foregroundStyle(Color.primary)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Export")
+                        .disabled(page.hasUnreadableDrawing)
                     }
                 }
             }
@@ -191,8 +207,7 @@ private struct NotebookEditorView: View {
                 Button("Clear Page", systemImage: "trash", role: .destructive) { notebook.toggleStrip(.clearPage) }
                     .disabled(!page.canClear)
                 Divider()
-                Button("Export PDF", systemImage: "arrow.up.doc") { exportPDF() }
-                    .disabled(!notebook.canExport)
+                Menu("Export", systemImage: "arrow.up.doc") { exportMenuItems }
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 18, weight: .medium))
@@ -209,11 +224,27 @@ private struct NotebookEditorView: View {
         }
     }
 
-    /// Makes the PDF, then asks where to save it.
-    private func exportPDF() {
+    /// Export choices: the page on screen or the whole notebook, as PDF or PNG.
+    @ViewBuilder private var exportMenuItems: some View {
+        Section("This Page") {
+            Button("PDF") { export(.pdf, wholeNotebook: false) }
+            Button("PNG") { export(.png, wholeNotebook: false) }
+        }
+        .disabled(!notebook.canExportCurrentPage)
+        Section("Whole Notebook") {
+            Button("PDF") { export(.pdf, wholeNotebook: true) }
+            Button("PNGs, One per Page") { export(.png, wholeNotebook: true) }
+        }
+        .disabled(!notebook.canExport)
+    }
+
+    /// Makes the files, then asks where to save them.
+    private func export(_ format: Export.Format, wholeNotebook: Bool) {
         notebook.openStrip = nil
-        do { editor.exportedPDF = try notebook.exportPDF() }
-        catch { notebook.errorMessage = error.localizedDescription }
+        do {
+            let files = try notebook.export(format, wholeNotebook: wholeNotebook)
+            if files.count == 1 { editor.exportedFile = files[0] } else { editor.exportedFiles = files }
+        } catch { notebook.errorMessage = error.localizedDescription }
     }
 
     private func widthButton(index: Int) -> some View {
@@ -596,6 +627,8 @@ private struct PageStrip: UIViewRepresentable {
     @Published var pickedPhoto: PhotosPickerItem?
     @Published var awaitingPastePoint = false
     @Published var showsSidebar = false
-    /// A finished PDF waiting for the Save dialog.
-    @Published var exportedPDF: PDFFile?
+    /// A finished file waiting for the Save dialog.
+    @Published var exportedFile: ExportFile?
+    /// Several finished files (a notebook's pages as PNGs) waiting for the Save dialog.
+    @Published var exportedFiles: [ExportFile]?
 }

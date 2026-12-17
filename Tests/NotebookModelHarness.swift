@@ -109,9 +109,22 @@ enum NotebookModelHarness {
         let distant = book.pages[25]
         book.loadThumbnail(for: distant)
         precondition(book.thumbnails.image(for: distant.id) != nil && !distant.isCanvasLoaded)
-        let pdf = try book.exportPDF()
-        let document = CGPDFDocument(CGDataProvider(data: pdf.data as CFData)!)
-        precondition(document?.numberOfPages == manifest.pages.count)
+        let base = Export.fileName(for: book.name)
+        let notebookPDF = try book.export(.pdf, wholeNotebook: true)
+        precondition(notebookPDF.count == 1 && notebookPDF[0].name == base && notebookPDF[0].contentType == .pdf)
+        precondition(CGPDFDocument(CGDataProvider(data: notebookPDF[0].data as CFData)!)?.numberOfPages == manifest.pages.count)
+        let pagePDF = try book.export(.pdf, wholeNotebook: false)
+        precondition(pagePDF.count == 1 && pagePDF[0].name == base + "-001" && pagePDF[0].fullName == base + "-001.pdf")
+        precondition(CGPDFDocument(CGDataProvider(data: pagePDF[0].data as CFData)!)?.numberOfPages == 1)
+        let pagePNG = try book.export(.png, wholeNotebook: false)
+        precondition(pagePNG.count == 1 && pagePNG[0].fullName == base + "-001.png")
+        let pixels = UIImage(data: pagePNG[0].data)!.cgImage!
+        precondition(pixels.width == 1786 && pixels.height == 2526, "\(pixels.width) × \(pixels.height)")
+        let pagePNGs = try book.export(.png, wholeNotebook: true)
+        precondition(pagePNGs.map(\.name) == (1...manifest.pages.count).map { base + String(format: "-%03d", $0) })
+        precondition(pagePNGs.allSatisfy { $0.contentType == .png && UIImage(data: $0.data) != nil })
+        precondition(Export.fileName(for: "A/B", pageNumber: 7, pageCount: 1200) == "A-B-0007")
+        print("PASS: export page and notebook as PDF and PNG, file names")
         checkWindow(0)
 
         book.undoManager.groupsByEvent = false
@@ -190,7 +203,7 @@ enum NotebookModelHarness {
         reopened.deletePage(unreadable)
         let bytes = try Data(contentsOf: store.pageURL(distant.id))
         precondition(unreadable.hasUnreadableDrawing && bytes == corrupt && !reopened.canExport)
-        print("PASS: lazy pages, thumbnails, PDF, offscreen delete/undo, duplicate, photo import, unreadable content")
+        print("PASS: lazy pages, thumbnails, export, offscreen delete/undo, duplicate, photo import, unreadable content")
     }
 
     // Drive the same callbacks used when a Pencil lands or a contact becomes a palm.
