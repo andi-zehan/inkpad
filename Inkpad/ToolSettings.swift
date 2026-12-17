@@ -6,6 +6,9 @@ enum WritingTool: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    /// The tools behind the toolbar's pen button; the marker has its own button.
+    static let pens: [WritingTool] = [.ballpen, .fountainPen]
+
     var name: String {
         switch self {
         case .ballpen: "Ballpen"
@@ -80,6 +83,8 @@ struct ToolSettings {
 
     private(set) var activeMode: CanvasMode = .writing(.ballpen)
     private(set) var lastWritingTool: WritingTool = .ballpen
+    /// The pen the toolbar's pen button switches to: the ballpen or fountain pen used last.
+    private(set) var lastPenTool: WritingTool = .ballpen
     private var modeBeforeEraser: CanvasMode?
     var returnToWritingAfterErase = true
 
@@ -106,6 +111,7 @@ struct ToolSettings {
 
     mutating func activateWriting(_ tool: WritingTool) {
         lastWritingTool = tool
+        if tool != .marker { lastPenTool = tool }
         activeMode = .writing(tool)
         modeBeforeEraser = nil
     }

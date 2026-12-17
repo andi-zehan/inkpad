@@ -125,6 +125,16 @@ enum ToolSettingsHarness {
         expect(settings.lastWritingTool == .marker, "auto-return should preserve the active writing tool")
         expect(settings.selection(for: .marker).color == markerSelection.color && settings.selection(for: .marker).widthIndex == markerSelection.widthIndex, "auto-return should restore the exact marker selection")
 
+        // The marker has its own button; the pen button keeps the last pen.
+        expect(WritingTool.pens == [.ballpen, .fountainPen], "the pen button offers only the pens")
+        settings.activateWriting(.fountainPen)
+        settings.activateWriting(.marker)
+        expect(settings.lastPenTool == .fountainPen, "using the marker should keep the last pen")
+        settings.activateWriting(settings.lastPenTool)
+        expect(settings.activeMode == .writing(.fountainPen), "the pen button should return to the last pen")
+        settings.activateWriting(.ballpen)
+        expect(settings.lastPenTool == .ballpen, "choosing a pen should update the last pen")
+
         // Apple Pencil toggles should return to the exact mode that was active
         // before erasing, including Lasso, while preserving all tool options.
         settings.selectColor(.blue, for: .ballpen)

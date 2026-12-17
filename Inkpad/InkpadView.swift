@@ -154,18 +154,8 @@ private struct NotebookEditorView: View {
 
     @ViewBuilder
     private var writingActions: some View {
-        Button {
-            notebook.tapWritingTool()
-        } label: {
-            writingIcon(notebook.writingTool)
-                .frame(width: 44, height: 44)
-                .foregroundStyle(notebook.mode == .writing(notebook.writingTool) ? .white : .primary)
-                .background(notebook.mode == .writing(notebook.writingTool) ? Color(red: 0.13, green: 0.20, blue: 0.30) : .clear, in: RoundedRectangle(cornerRadius: 12))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(notebook.writingTool.name), tool options")
-        .accessibilityAddTraits(notebook.mode == .writing(notebook.writingTool) ? .isSelected : [])
+        writingToolButton(notebook.penTool, label: "\(notebook.penTool.name), pen options") { notebook.tapPen() }
+        writingToolButton(.marker, label: "Marker") { notebook.tapMarker() }
 
         Button { notebook.toggleStrip(.colors) } label: {
             ColorSwatch(color: Color(uiColor: notebook.writingSelection.color.uiColor(for: notebook.writingTool)), size: 22)
@@ -248,7 +238,7 @@ private struct NotebookEditorView: View {
             switch strip {
             case .tools:
                 HStack(spacing: 4) {
-                    ForEach(WritingTool.allCases) { tool in
+                    ForEach(WritingTool.pens) { tool in
                         Button {
                             notebook.selectWritingTool(tool)
                         } label: {
@@ -257,11 +247,11 @@ private struct NotebookEditorView: View {
                                 Text(tool.name).font(.system(size: 11, weight: .medium)).lineLimit(1)
                             }
                             .frame(width: 84, height: 55)
-                            .background(notebook.writingTool == tool ? Color.blue.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 11))
+                            .background(notebook.penTool == tool ? Color.blue.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 11))
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(tool.name)
-                        .accessibilityAddTraits(notebook.writingTool == tool ? .isSelected : [])
+                        .accessibilityAddTraits(notebook.penTool == tool ? .isSelected : [])
                     }
                 }
             case .colors:
@@ -408,6 +398,20 @@ private struct NotebookEditorView: View {
         case .marker:
             Image(systemName: "highlighter").font(.system(size: 19, weight: .medium))
         }
+    }
+
+    private func writingToolButton(_ tool: WritingTool, label: String, action: @escaping () -> Void) -> some View {
+        let selected = notebook.mode == .writing(tool)
+        return Button(action: action) {
+            writingIcon(tool)
+                .frame(width: 44, height: 44)
+                .foregroundStyle(selected ? .white : .primary)
+                .background(selected ? Color(red: 0.13, green: 0.20, blue: 0.30) : .clear, in: RoundedRectangle(cornerRadius: 12))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func toolButton(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {

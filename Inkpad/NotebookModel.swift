@@ -60,6 +60,7 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
     var currentPage: PageModel { pages[currentPageIndex] }
     var mode: CanvasMode { settings.activeMode }
     var writingTool: WritingTool { settings.lastWritingTool }
+    var penTool: WritingTool { settings.lastPenTool }
     var writingSelection: ToolSettings.WritingSelection { settings.selection(for: writingTool) }
     var returnToWritingAfterErase: Bool { settings.returnToWritingAfterErase }
     var usesCustomClassicEraser: Bool { settings.eraserKind == .classic && settings.classicWidthIndex == 2 }
@@ -111,11 +112,20 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
 
     // MARK: Tools
 
-    func tapWritingTool() {
-        let isCurrent = mode == .writing(writingTool)
-        settings.activateWriting(writingTool)
+    /// The pen button: switches to the last pen; tapped again, opens the pen choice.
+    func tapPen() {
+        let isCurrent = mode == .writing(penTool)
+        settings.activateWriting(penTool)
         setTool()
         openStrip = isCurrent ? (openStrip == .tools ? nil : .tools) : nil
+    }
+
+    /// The marker button: switches to the marker; tapped again, opens its colors.
+    func tapMarker() {
+        let isCurrent = mode == .writing(.marker)
+        settings.activateWriting(.marker)
+        setTool()
+        openStrip = isCurrent ? (openStrip == .colors ? nil : .colors) : nil
     }
 
     func selectWritingTool(_ tool: WritingTool) {
