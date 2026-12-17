@@ -40,7 +40,7 @@ An infinite canvas was considered and **parked**. It's harder to build (an area 
 | Appearance | Always light, library included. In dark mode PencilKit shows ink with its lightness flipped and its hue kept (black shows as white, white as black, mid-tones barely change; the stored colour is unchanged). That suits dark paper, but Inkpad's paper is always light. When the library followed dark mode, tiles drawn while the app switched back to a page kept white ink and looked erased. A darker ink colour wouldn't help: every colour is converted. Canvases and every image rendered from a drawing are light too. |
 | Undo/redo | Toolbar arrows only. No finger-tap gestures. |
 | Undo history | One shared history for the whole notebook. Undoing a change on another page scrolls to that page. |
-| Export | PDF, one A4 page per notebook page. |
+| Export | From the editor: the page on screen or the whole notebook, as PDF (one A4 page per notebook page) or PNG (one image per page). Not from the library for now. |
 
 ## Architecture
 
@@ -161,20 +161,23 @@ As built in phase 3 (`Inkpad/NotebookStore.swift`):
 - Unreadable files, or a newer `version`, are reported and never overwritten: the notebook opens as one locked page and nothing saves. An unreadable page is locked on its own.
 - `thumbs/<page-uuid>-2.png` (phase 5; `-2` since phase 6, because older thumbnails could hold dark-mode white ink and are not trusted): 320 px wide, rendered like the page (paper, grid, photos, ink) and rewritten after each save of that page. A thumbnail older than its page file is ignored and rendered again; deleting a page deletes its thumbnail. Failing to write one is harmless.
 
-### PDF export
+### PDF and PNG export
 
 - One A4 PDF page per notebook page: the grid, photos, then ink.
 - PencilKit can't export ink as vectors, so ink goes in as a high-resolution image (about 2–3× scale). It looks sharp, but the strokes can't be selected in a PDF viewer. Drawing strokes as vectors ourselves is a possible later improvement, but the ink would look slightly different.
 
-As built in phase 7 (`Inkpad/PDFExport.swift`):
+As built in phase 7 (`Inkpad/Export.swift`, called `PDFExport.swift` until PNG export was added on 2026-12-17):
 
 - PDF pages are exact A4 (595.28 × 841.89 pt, turned for landscape notebooks). Inkpad's page is 1 : 1.4144 rather than 1 : √2, so the page is scaled to fit and centered; the sliver left over is paper.
 - The grid is vector lines (0.35 pt). Photos are drawn at their full resolution. Ink is an image at 3 pixels per PDF point (216 dpi), covering only the area with ink, and rendered with light traits like thumbnails.
 - The document title is the notebook's name, and so is the suggested file name (characters file systems refuse become "-").
 - Export is a plain **save** for now: the PDF is made in memory, then the system Save dialog (`fileExporter`) asks where in Files to put it.
 - **Wanted: sending the PDF from the share sheet too** (Mail, Messages, AirDrop and so on), next to Save. The first version used the share sheet (`ShareLink` with a `Transferable` that wrote the file when asked) and was dropped because the app froze for about 6 seconds after the tap before the sheet appeared. **The cause is not known.** Measured in the Simulator only (iPad Pro 13-inch): the PDF itself took 28 ms for 3 pages and was written at the *end* of the wait, so the time went into the share sheet preparing before it asked for the file. Untested ideas: `ShareLink`'s lazy `Transferable` handover, the sheet looking up share extensions on first use, or the Simulator alone. To try: time it on a real iPad; make the PDF first and pass a finished file URL (`ShareLink(item: url)` or `UIActivityViewController` with the URL) to see if the lazy handover is the cost; check whether a second share in the same session is faster.
-- The editor's **Export PDF** button follows Pages (in the “…” menu when compact). Export uses loaded pages, including unsaved edits, and reads unloaded pages individually from disk. A known unreadable page disables export. If export discovers an unreadable page, it stops without producing a partial PDF.
-- From the library: long-press a notebook, then **Export PDF**. Pages are loaded from disk one at a time.
+- The editor's **Export** button follows Pages (in the “…” menu when compact). It opens a one-line strip below the toolbar, like the tool options: a sliding switch between **PNG** and **PDF** (small page icons with a blue PNG or red PDF label), a sliding switch between **This Page** and **Whole Notebook**, and an **Export** button that opens the Save dialog. The two choices are remembered across launches; the first time it shows PNG and This Page. The whole notebook as PNG is one image per page. Export uses loaded pages, including unsaved edits, and reads unloaded pages individually from disk. A known unreadable page disables the choices it affects (This Page only for the page on screen). If export discovers an unreadable page, it stops without producing a partial file.
+- File names: the whole notebook as PDF is "Name.pdf". A single page, or each page of the whole notebook as PNGs, is "Name-007.pdf" / "Name-007.png", numbered by its position in the notebook, with three digits (more past 999 pages) so the files sort in order.
+- PNG: the page itself, without the PDF's paper margin, on opaque paper, at the PDF ink's density (3 px per PDF point; about 1786 × 2526 px for a portrait page). Grid, photos and ink as in the PDF.
+- Several PNGs are saved with the multi-file Save dialog: pick a folder, and each page is written there as its own file. All the images are made in memory first, one page at a time.
+- Export from the library (long-press a notebook) was removed on 2026-12-17, for now.
 - Rendering runs on the main thread. That's fast for typical notebooks (milliseconds per page without photos); move it off the main thread if a long notebook with photos shows a pause.
 
 ## Phases

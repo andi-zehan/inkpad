@@ -92,8 +92,6 @@ private struct FolderView: View {
     @State private var renaming: LibraryItem?
     @State private var nameText = ""
     @State private var moving: LibraryItem?
-    /// A finished PDF waiting for the Save dialog.
-    @State private var exportedPDF: PDFFile?
 
     var body: some View {
         let items = library.items(in: folderID)
@@ -152,10 +150,6 @@ private struct FolderView: View {
             }
         }
         .sheet(item: $moving) { item in MoveSheet(library: library, item: item) }
-        .fileExporter(isPresented: Binding(get: { exportedPDF != nil }, set: { if !$0 { exportedPDF = nil } }),
-                      document: exportedPDF, contentType: .pdf, defaultFilename: exportedPDF?.name) { result in
-            if case .failure(let error) = result { library.errorMessage = "The PDF could not be saved. \(error.localizedDescription)" }
-        }
         .alert(renaming.map { if case .folder = $0 { "Rename Folder" } else { "Rename Notebook" } } ?? "",
                isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
                presenting: renaming) { item in
@@ -209,12 +203,6 @@ private struct FolderView: View {
                 .pickerStyle(.menu)
             }
             Button("Move", systemImage: "folder") { moving = item }
-            if case .notebook(let id) = item, let name = library.summaries[id]?.name {
-                Button("Export PDF", systemImage: "arrow.up.doc") {
-                    do { exportedPDF = try library.exportPDF(id) }
-                    catch { library.errorMessage = "“\(name)” could not be exported. \(error.localizedDescription)" }
-                }
-            }
             Divider()
             Button("Delete", systemImage: "trash", role: .destructive) { library.delete(item) }
         }

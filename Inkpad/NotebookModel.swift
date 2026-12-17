@@ -32,7 +32,7 @@ extension InkColor {
 /// history shared by every page, and saving. Editing itself lives in `PageModel`.
 @MainActor
 final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelegate, PageModelHost {
-    enum OptionStrip { case tools, colors, widths, eraser, clearPage }
+    enum OptionStrip { case tools, colors, widths, eraser, clearPage, export }
 
     @Published private(set) var settings = ToolSettings()
     @Published var openStrip: OptionStrip?
@@ -281,6 +281,9 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
 
     /// False when the notebook, or one of its pages, could not be opened.
     var canExport: Bool { store != nil && !pages.contains(where: \.hasUnreadableDrawing) }
+
+    /// False when the notebook, or the page on screen, could not be opened.
+    var canExportCurrentPage: Bool { store != nil && !currentPage.hasUnreadableDrawing }
 
     /// Moves a page to `destination`, its index once moved. The page on screen stays on screen.
     func movePage(from source: Int, to destination: Int) {
