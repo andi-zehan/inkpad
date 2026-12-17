@@ -75,7 +75,7 @@ private struct FolderView: View {
             if library.manifest != nil {
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button("New Folder", systemImage: "folder.badge.plus") {
-                        nameText = "New Folder"
+                        nameText = library.newFolderName(in: folderID)
                         namePrompt = .newFolder
                     }
                     Button("New Notebook", systemImage: "plus") { showsNewNotebook = true }
@@ -83,7 +83,8 @@ private struct FolderView: View {
             }
         }
         .sheet(isPresented: $showsNewNotebook) {
-            NewNotebookSheet(name: library.newNotebookName) { name, orientation in
+            NewNotebookSheet(name: library.newNotebookName(in: folderID),
+                             isTaken: { library.isNameTaken($0, kind: .notebook, in: folderID) }) { name, orientation in
                 library.createNotebook(name: name, orientation: orientation, in: folderID)
             }
         }
@@ -102,6 +103,9 @@ private struct FolderView: View {
                 case nil: break
                 }
             }
+            .disabled(namePromptClash != nil)
+        } message: {
+            if let clash = namePromptClash { Text(clash) }
         }
         .alert(deleting.map { "Delete “\(library.name(of: $0))”?" } ?? "",
                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
@@ -119,6 +123,18 @@ private struct FolderView: View {
         case .rename(let item): if case .folder = item { "Rename Folder" } else { "Rename Notebook" }
         case nil: ""
         }
+    }
+
+    /// Why the typed name can't be used, or nil if it can.
+    private var namePromptClash: String? {
+        let kind: LibraryItem.NameKind, excluding: UUID?
+        switch namePrompt {
+        case .newFolder: (kind, excluding) = (.folder, nil)
+        case .rename(let item): (kind, excluding) = (item.kind, item.id)
+        case nil: return nil
+        }
+        guard library.isNameTaken(nameText, kind: kind, in: folderID, excluding: excluding) else { return nil }
+        return "There is already \(kind.article) with this name here."
     }
 
     private var namePromptAction: String {
@@ -261,6 +277,7 @@ private struct FolderTile: View {
 /// Name and page orientation for a new notebook. The orientation is fixed after this.
 private struct NewNotebookSheet: View {
     @State var name: String
+    let isTaken: (String) -> Bool
     let onCreate: (String, PageOrientation) -> Void
     @AppStorage("NewNotebookOrientation") private var orientation: PageOrientation = .portrait
     @Environment(\.dismiss) private var dismiss
@@ -268,9 +285,16 @@ private struct NewNotebookSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Name") {
+                Section {
                     TextField("Name", text: $name)
                         .accessibilityIdentifier("notebookName")
+                } header: {
+                    Text("Name")
+                } footer: {
+                    if isTaken(name) {
+                        Text("There is already a notebook with this name here.")
+                            .foregroundStyle(.red)
+                    }
                 }
                 Section {
                     HStack(spacing: 16) {
@@ -293,6 +317,7 @@ private struct NewNotebookSheet: View {
                         dismiss()
                         onCreate(name, orientation)
                     }
+                    .disabled(isTaken(name))
                 }
             }
         }
@@ -347,6 +372,7 @@ private struct MoveSheet: View {
 
     private func row(_ folder: UUID?, name: String, symbol: String, depth: Int, current: UUID?) -> some View {
         let isCurrent = folder == current
+        let clashes = !isCurrent && library.nameClashes(moving: item, to: folder)
         return Button {
             library.move(item, to: folder)
             dismiss()
@@ -355,9 +381,10 @@ private struct MoveSheet: View {
                 Label(name, systemImage: symbol)
                 Spacer()
                 if isCurrent { Text("Current").foregroundStyle(.secondary) }
+                else if clashes { Text("Name in use").foregroundStyle(.secondary) }
             }
             .padding(.leading, CGFloat(depth) * 22)
         }
-        .disabled(isCurrent || !library.canMove(item.id, to: folder))
+        .disabled(isCurrent || clashes || !library.canMove(item.id, to: folder))
     }
 }

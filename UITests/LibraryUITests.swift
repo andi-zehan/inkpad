@@ -59,6 +59,13 @@ final class LibraryUITests: XCTestCase {
         app.alerts.buttons["Create"].tap()
         XCTAssertTrue(folder(folderName).waitForExistence(timeout: 3))
 
+        // A second folder can't take the same name, whatever its case.
+        app.navigationBars.buttons["New Folder"].tap()
+        XCTAssertTrue(folderField.waitForExistence(timeout: 3))
+        replaceText(in: folderField, with: folderName.lowercased())
+        XCTAssertFalse(app.alerts.buttons["Create"].isEnabled, "a duplicate folder name can't be created")
+        app.alerts.buttons["Cancel"].tap()
+
         // A landscape notebook opens as soon as it's created.
         app.navigationBars.buttons["New Notebook"].tap()
         let nameField = app.textFields["notebookName"]

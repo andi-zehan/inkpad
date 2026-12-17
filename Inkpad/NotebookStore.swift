@@ -175,6 +175,28 @@ struct LibraryManifest: Codable, Equatable {
     }
 }
 
+/// Names within one folder: two folders, or two notebooks, may not share a name there.
+/// Names match ignoring case and surrounding spaces, as in Files.
+enum LibraryNames {
+    static func key(_ name: String) -> String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    static func isTaken(_ name: String, among names: [String]) -> Bool {
+        let wanted = key(name)
+        return names.contains { key($0) == wanted }
+    }
+
+    /// `base` if it's free, otherwise `base 2`, `base 3`, …
+    static func unique(_ base: String, among names: [String]) -> String {
+        let taken = Set(names.map(key))
+        guard taken.contains(key(base)) else { return base }
+        var number = 2
+        while taken.contains(key("\(base) \(number)")) { number += 1 }
+        return "\(base) \(number)"
+    }
+}
+
 struct LibraryFolder: Codable, Equatable {
     var id: UUID
     var name: String

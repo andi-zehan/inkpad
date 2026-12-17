@@ -63,6 +63,27 @@ final class LibraryModel: ObservableObject {
 
     func canMove(_ id: UUID, to folder: UUID?) -> Bool { manifest?.canMove(id, to: folder) ?? false }
 
+    /// Names used by items of one kind directly in a folder, leaving out `excluding`.
+    /// Folders and notebooks don't clash with each other, only with their own kind.
+    func names(of kind: LibraryItem.NameKind, in folder: UUID?, excluding: UUID? = nil) -> [String] {
+        items(in: folder).compactMap { item in
+            guard item.id != excluding, item.kind == kind else { return nil }
+            switch item {
+            case .notebook(let id): return summaries[id]?.name
+            case .folder(let folder): return folder.name
+            }
+        }
+    }
+
+    func isNameTaken(_ name: String, kind: LibraryItem.NameKind, in folder: UUID?, excluding: UUID? = nil) -> Bool {
+        LibraryNames.isTaken(name, among: names(of: kind, in: folder, excluding: excluding))
+    }
+
+    /// Whether the destination already holds an item of the same kind with this item's name.
+    func nameClashes(moving item: LibraryItem, to folder: UUID?) -> Bool {
+        isNameTaken(name(of: item), kind: item.kind, in: folder, excluding: item.id)
+    }
+
     func name(of item: LibraryItem) -> String {
         switch item {
         case .notebook(let id): summaries[id]?.name ?? "Unreadable Notebook"
@@ -70,8 +91,14 @@ final class LibraryModel: ObservableObject {
         }
     }
 
-    /// Default name for a new notebook: today's date.
-    var newNotebookName: String { Date().formatted(date: .abbreviated, time: .omitted) }
+    /// Default name for a new notebook: today's date, numbered if the folder already has one.
+    func newNotebookName(in folder: UUID?) -> String {
+        LibraryNames.unique(Date().formatted(date: .abbreviated, time: .omitted), among: names(of: .notebook, in: folder))
+    }
+
+    func newFolderName(in folder: UUID?) -> String {
+        LibraryNames.unique("New Folder", among: names(of: .folder, in: folder))
+    }
 
     /// Makes sure the notebook's cover is loaded: the cached first-page thumbnail if it's
     /// current, otherwise rendered from the page and cached for next time.
@@ -140,8 +167,10 @@ final class LibraryModel: ObservableObject {
 
     /// Creates a notebook at the end of a folder and opens it.
     func createNotebook(name: String, orientation: PageOrientation, in folder: UUID?) {
+        let name = cleaned(name, default: newNotebookName(in: folder))
+        guard !refuseTaken(name, kind: .notebook, in: folder) else { return }
         change("The notebook could not be created.") { manifest in
-            let id = try store.createNotebook(name: cleaned(name, default: newNotebookName), orientation: orientation,
+            let id = try store.createNotebook(name: name, orientation: orientation,
                                               in: folder, library: &manifest)
             refreshSummary(id)
             return { self.open(id) }
@@ -149,8 +178,10 @@ final class LibraryModel: ObservableObject {
     }
 
     func createFolder(name: String, in folder: UUID?) {
+        let name = cleaned(name, default: newFolderName(in: folder))
+        guard !refuseTaken(name, kind: .folder, in: folder) else { return }
         change("The folder could not be created.") { manifest in
-            _ = try store.createFolder(name: cleaned(name, default: "New Folder"), in: folder, library: &manifest)
+            _ = try store.createFolder(name: name, in: folder, library: &manifest)
             return nil
         }
     }
@@ -158,6 +189,7 @@ final class LibraryModel: ObservableObject {
     func rename(_ item: LibraryItem, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
+        guard !refuseTaken(name, kind: item.kind, in: parent(of: item.id), excluding: item.id) else { return }
         change("The name could not be changed.") { manifest in
             switch item {
             case .notebook(let id):
@@ -171,6 +203,10 @@ final class LibraryModel: ObservableObject {
     }
 
     func move(_ item: LibraryItem, to folder: UUID?) {
+        guard !nameClashes(moving: item, to: folder) else {
+            errorMessage = "“\(name(of: item))” could not be moved: the folder already has \(item.kind.article) with that name."
+            return
+        }
         change("The item could not be moved.") { manifest in
             try store.move(item.id, to: folder, library: &manifest)
             return nil
@@ -204,8 +240,27 @@ final class LibraryModel: ObservableObject {
         }
     }
 
+    /// Shows an error and returns true if the name is already used there.
+    private func refuseTaken(_ name: String, kind: LibraryItem.NameKind, in folder: UUID?, excluding: UUID? = nil) -> Bool {
+        guard isNameTaken(name, kind: kind, in: folder, excluding: excluding) else { return false }
+        errorMessage = "There is already \(kind.article) named “\(name)” here. Please choose a different name."
+        return true
+    }
+
     private func cleaned(_ name: String, default fallback: String) -> String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? fallback : trimmed
+    }
+}
+
+extension LibraryItem {
+    enum NameKind {
+        case folder, notebook
+
+        var article: String { self == .folder ? "a folder" : "a notebook" }
+    }
+
+    var kind: NameKind {
+        if case .folder = self { .folder } else { .notebook }
     }
 }

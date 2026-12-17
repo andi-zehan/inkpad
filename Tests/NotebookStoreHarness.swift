@@ -265,6 +265,18 @@ enum NotebookStoreHarness {
             }
         }
 
-        print("PASS: A4 sizes, legacy migration (once, byte-for-byte), fresh notebook, per-page saving, page order, thumbnails, unreadable and newer files, library v1 upgrade, folders, move, rename, delete, repair")
+        // Names within a folder: case and surrounding spaces don't make a name different.
+        do {
+            expect(LibraryNames.isTaken("math", among: ["Math"]), "names match ignoring case")
+            expect(LibraryNames.isTaken("  Math ", among: ["Math"]), "names match ignoring surrounding spaces")
+            expect(!LibraryNames.isTaken("Maths", among: ["Math"]), "a different name is free")
+            expect(!LibraryNames.isTaken("Math", among: []), "an empty folder takes no names")
+            expect(LibraryNames.unique("New Folder", among: ["Other"]) == "New Folder", "a free default is kept")
+            expect(LibraryNames.unique("New Folder", among: ["new folder"]) == "New Folder 2", "a taken default gets 2")
+            expect(LibraryNames.unique("New Folder", among: ["New Folder", "New Folder 2", "New Folder 3"]) == "New Folder 4",
+                   "numbering skips taken numbers")
+        }
+
+        print("PASS: A4 sizes, legacy migration (once, byte-for-byte), fresh notebook, per-page saving, page order, thumbnails, unreadable and newer files, library v1 upgrade, folders, move, rename, delete, repair, unique names")
     }
 }
