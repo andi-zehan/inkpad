@@ -60,9 +60,54 @@ enum NotebookModelHarness {
         try bytes.write(to: store.manifestURL)
         let locked = NotebookModel(store: store)
         precondition(locked.currentPage.hasUnreadableDrawing && locked.close())
+        try checkLibraryHistory(in: root)
         checkInterruptedPaging()
         try checkPageWindow(in: root, image: image)
         print("PASS: unreadable page protection, failed close and retry, locked close, delayed photo imports")
+    }
+
+    @MainActor
+    static func checkLibraryHistory(in root: URL) throws {
+        let store = LibraryStore(root: root.appendingPathComponent("Library"),
+                                 legacyDrawingURL: root.appendingPathComponent("legacy"))
+        try store.saveManifest(LibraryManifest(items: []))
+        let library = LibraryModel(store: store)
+        func folder(_ name: String, in parent: UUID? = nil) -> LibraryItem {
+            library.createFolder(name: name, color: .blue, in: parent)
+            return library.items(in: parent).last!
+        }
+
+        let parent = folder("Parent")
+        let child = folder("Child", in: parent.id)
+        _ = folder("Child")
+        library.delete(child)
+        library.delete(parent)
+        let deleted = library.manifest?.deleted
+        library.recover(child.id)
+        precondition(library.folder(child.id)?.name == "Child 2")
+        library.undo()
+        let saved = try store.loadManifest()
+        precondition(saved?.deleted == deleted, "Undo recovery must restore the original deletion")
+        library.undo()
+        library.undo()
+        precondition(library.parent(of: child.id) == parent.id && library.folder(child.id)?.name == "Child")
+
+        library.delete(child)
+        precondition(library.banner != nil)
+        let other = folder("Other")
+        precondition(library.banner == nil, "A new action must dismiss the previous Undo banner")
+        library.undo()
+        precondition(library.folder(other.id) == nil && library.folder(child.id) == nil)
+        library.undo()
+
+        let destination = folder("Destination")
+        library.move(parent, to: destination.id)
+        library.path = [destination.id, parent.id, child.id]
+        library.undo()
+        precondition(library.path == [parent.id, child.id], "Back must follow the restored hierarchy")
+        library.redo()
+        precondition(library.path == [destination.id, parent.id, child.id])
+        print("PASS: undo recovery, banner invalidation, navigation after move undo and redo")
     }
 
     @MainActor

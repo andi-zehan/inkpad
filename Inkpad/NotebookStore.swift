@@ -642,7 +642,7 @@ struct LibraryStore {
         let destination = changed.recoveryDestination(for: entry)
         let siblings = changed.items(in: destination.parent)
         var item = entry.item
-        var renamed: (store: NotebookStore, old: String)?
+        var rename: (store: NotebookStore, old: String, new: String)?
         switch item {
         case .folder(var folder):
             let names = siblings.compactMap { if case .folder(let other) = $0 { other.name } else { nil } }
@@ -657,20 +657,41 @@ struct LibraryStore {
                 }
                 let new = LibraryNames.unique(old, among: names)
                 if new != old {
-                    try store.rename(to: new)
-                    renamed = (store, old)
+                    rename = (store, old, new)
                 }
             }
         }
         changed.insert(item, into: destination.parent, at: destination.index)
+        try saveRecovery(changed, rename: rename)
+        manifest = changed
+        return .some(destination.parent)
+    }
+
+    /// Restore the deletion as it was before recovery, including its original expiry.
+    func undoRecovery(_ entry: DeletedItem, at index: Int, notebookName: String?,
+                      library manifest: inout LibraryManifest) throws {
+        var changed = manifest
+        guard changed.remove(entry.item.id) != nil else { return }
+        changed.deleted.insert(entry, at: min(index, changed.deleted.count))
+        var rename: (store: NotebookStore, old: String, new: String)?
+        if case .notebook(let id) = entry.item, let notebookName {
+            let store = notebookStore(id)
+            let current = try store.loadManifest().name
+            if current != notebookName { rename = (store, current, notebookName) }
+        }
+        try saveRecovery(changed, rename: rename)
+        manifest = changed
+    }
+
+    private func saveRecovery(_ changed: LibraryManifest,
+                              rename: (store: NotebookStore, old: String, new: String)?) throws {
+        if let rename { try rename.store.rename(to: rename.new) }
         do {
             try saveManifest(changed)
         } catch {
-            if let renamed { try? renamed.store.rename(to: renamed.old) }
+            if let rename { try? rename.store.rename(to: rename.old) }
             throw error
         }
-        manifest = changed
-        return .some(destination.parent)
     }
 
     /// Removes items from Recently Deleted for good, with their notebooks. Packages are

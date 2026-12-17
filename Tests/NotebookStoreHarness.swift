@@ -271,8 +271,14 @@ enum NotebookStoreHarness {
             // A name taken meanwhile gets a number, and the package is renamed.
             try library.trash(a, library: &manifest, now: now)
             _ = try library.createNotebook(name: "a", orientation: .portrait, in: folder, library: &manifest)
+            let original = try expectValue(manifest.deletedItem(a), "A is in Recently Deleted")
             try library.recover(a, library: &manifest)
             expect(try library.notebookStore(a).summary().name == "A 2", "a recovered notebook whose name is taken gets a number")
+            try library.undoRecovery(original, at: 0, notebookName: "A", library: &manifest)
+            expect(try library.open().manifest.deleted == [original], "undo restores the saved deletion and its expiry")
+            expect(try library.notebookStore(a).summary().name == "A", "undo restores the package name")
+            try library.recover(a, library: &manifest)
+            expect(try library.notebookStore(a).summary().name == "A 2", "redo resolves the same name conflict")
 
             // If the folder is gone, the item goes to the end of the top level.
             try library.trash(c, library: &manifest, now: now)
