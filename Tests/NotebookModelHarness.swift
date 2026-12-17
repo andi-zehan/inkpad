@@ -1,5 +1,4 @@
-// Run with a booted iPad Simulator from the project root:
-// out=$(mktemp -d)/NotebookModelHarness && xcrun --sdk iphonesimulator swiftc -swift-version 6 -target "$(uname -m)-apple-ios17.0-simulator" -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" $(find Inkpad -name '*.swift' ! -name InkpadApp.swift) Tests/NotebookModelHarness.swift -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker Tests/HarnessInfo.plist -o "$out" && xcrun simctl spawn booted "$out"
+// Run from the project root with ./scripts/test-ios --model
 import UIKit
 import PencilKit
 
