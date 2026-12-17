@@ -1,7 +1,7 @@
 import XCTest
 
-/// Export from the editor: this page or the whole notebook, as PDF or PNG, through the
-/// system Save dialog. The library offers no export.
+/// Export from the editor's export strip: this page or the whole notebook, as PDF or PNG,
+/// through the system Save dialog. The library offers no export.
 final class ExportUITests: XCTestCase {
     private var app: XCUIApplication!
 
@@ -11,22 +11,25 @@ final class ExportUITests: XCTestCase {
         app.launch()
     }
 
-    /// Opens the Export menu and picks a choice. Menus drop accessibility identifiers, so
-    /// choices are found by label; "PDF" is in both sections, `index` 0 for This Page and 1
-    /// for Whole Notebook.
-    private func export(_ choice: String, index: Int = 0) {
+    /// Opens the export strip, picks a format and a scope, then taps its Export button.
+    private func export(_ format: String, wholeNotebook: Bool) {
         app.openNotebookIfNeeded()
         XCTAssertTrue(app.otherElements["pageStrip"].waitForExistence(timeout: 10))
-        let export = app.buttons["Export"]
-        if export.exists {
-            export.tap()
+        let options = app.buttons["exportOptions"]
+        if options.exists {
+            options.tap()
         } else {
             app.buttons["More page actions"].tap()
             app.buttons["Export"].tap()
         }
-        let item = app.buttons.matching(identifier: choice).element(boundBy: index)
-        XCTAssertTrue(item.waitForExistence(timeout: 3), "\(choice) is in the menu")
-        item.tap()
+        let formatButton = app.buttons[format]
+        XCTAssertTrue(formatButton.waitForExistence(timeout: 3), "export strip opens")
+        formatButton.tap()
+        app.buttons[wholeNotebook ? "Whole Notebook" : "This Page"].tap()
+        XCTAssertTrue(app.buttons[format].isSelected)
+        XCTAssertTrue(app.buttons[wholeNotebook ? "Whole Notebook" : "This Page"].isSelected)
+        add(XCTAttachment(screenshot: app.screenshot()).named("export-strip"))
+        app.buttons["exportConfirm"].tap()
     }
 
     /// The Save dialog runs in another process; its Save button and file name field are
@@ -56,17 +59,17 @@ final class ExportUITests: XCTestCase {
 
     /// The page on screen is the first page of a notebook opened fresh in these tests.
     func testExportPageAsPDF() {
-        export("PDF")
+        export("PDF", wholeNotebook: false)
         saveInDialog(expectedName: "-001")
     }
 
     func testExportPageAsPNG() {
-        export("PNG")
+        export("PNG", wholeNotebook: false)
         saveInDialog(expectedName: "-001")
     }
 
     func testExportNotebookAsPDF() {
-        export("PDF", index: 1)
+        export("PDF", wholeNotebook: true)
         saveInDialog()
     }
 
@@ -84,7 +87,7 @@ final class ExportUITests: XCTestCase {
             app.buttons["Pages"].tap()
             XCTAssertTrue(addPage.waitForNonExistence(timeout: 5))
         }
-        export("PNGs, One per Page")
+        export("PNG", wholeNotebook: true)
         saveInDialog()
     }
 

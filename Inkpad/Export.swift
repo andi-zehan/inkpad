@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 /// PNG: one image per notebook page, the page itself without the PDF's paper margin, at the
 /// same pixel density as the PDF's ink.
 enum Export {
-    enum Format { case pdf, png }
+    enum Format: String { case pdf, png }
 
     /// A4 in PDF points (210 × 297 mm).
     static let a4Portrait = CGSize(width: 595.28, height: 841.89)

@@ -17,6 +17,9 @@ private struct NotebookEditorView: View {
     let onClose: () -> Void
     @StateObject private var editor = EditorState()
     @Namespace private var glassNamespace
+    /// The export strip's last choices, kept across launches.
+    @AppStorage("exportFormat") private var exportFormat = Export.Format.pdf
+    @AppStorage("exportWholeNotebook") private var exportWholeNotebook = false
 
     var body: some View {
         ZStack {
@@ -128,15 +131,11 @@ private struct NotebookEditorView: View {
                     }
                     .disabled(page.hasUnreadableDrawing)
                     if !compact {
-                        Menu { exportMenuItems } label: {
-                            Image(systemName: "arrow.up.doc")
-                                .font(.system(size: 18, weight: .medium))
-                                .frame(width: 44, height: 44)
-                                .foregroundStyle(Color.primary)
-                                .contentShape(Rectangle())
+                        toolButton("Export", symbol: "arrow.up.doc", selected: notebook.openStrip == .export) {
+                            notebook.toggleStrip(.export)
                         }
-                        .accessibilityLabel("Export")
-                        .disabled(page.hasUnreadableDrawing)
+                        .accessibilityIdentifier("exportOptions")
+                        .disabled(!notebook.canExportCurrentPage)
                     }
                 }
             }
@@ -207,7 +206,8 @@ private struct NotebookEditorView: View {
                 Button("Clear Page", systemImage: "trash", role: .destructive) { notebook.toggleStrip(.clearPage) }
                     .disabled(!page.canClear)
                 Divider()
-                Menu("Export", systemImage: "arrow.up.doc") { exportMenuItems }
+                Button("Export", systemImage: "arrow.up.doc") { notebook.toggleStrip(.export) }
+                    .disabled(!notebook.canExportCurrentPage)
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 18, weight: .medium))
@@ -222,20 +222,6 @@ private struct NotebookEditorView: View {
             toolButton("Clear Page", symbol: "trash", selected: notebook.openStrip == .clearPage) { notebook.toggleStrip(.clearPage) }
                 .disabled(!page.canClear)
         }
-    }
-
-    /// Export choices: the page on screen or the whole notebook, as PDF or PNG.
-    @ViewBuilder private var exportMenuItems: some View {
-        Section("This Page") {
-            Button("PDF") { export(.pdf, wholeNotebook: false) }
-            Button("PNG") { export(.png, wholeNotebook: false) }
-        }
-        .disabled(!notebook.canExportCurrentPage)
-        Section("Whole Notebook") {
-            Button("PDF") { export(.pdf, wholeNotebook: true) }
-            Button("PNGs, One per Page") { export(.png, wholeNotebook: true) }
-        }
-        .disabled(!notebook.canExport)
     }
 
     /// Makes the files, then asks where to save them.
@@ -345,6 +331,25 @@ private struct NotebookEditorView: View {
                     .toggleStyle(CheckmarkToggleStyle())
                     .padding(.horizontal, 8)
                     .accessibilityLabel("Return to \(notebook.writingTool.name) after one eraser stroke")
+                }
+            case .export:
+                HStack(spacing: 10) {
+                    SlidingSwitch(selection: $exportFormat, options: [.pdf, .png]) { format in
+                        FileBadge(text: format == .pdf ? "PDF" : "PNG",
+                                  tint: format == .pdf ? Color(red: 0.84, green: 0.20, blue: 0.17) : Color(red: 0.16, green: 0.47, blue: 0.85))
+                            .frame(width: 44)
+                    } accessibilityLabel: { $0 == .pdf ? "PDF" : "PNG" }
+                    SlidingSwitch(selection: $exportWholeNotebook, options: [false, true],
+                                  isEnabled: { $0 ? notebook.canExport : notebook.canExportCurrentPage }) { whole in
+                        Text(whole ? "Whole Notebook" : "This Page")
+                            .font(.system(size: 13, weight: .medium))
+                    } accessibilityLabel: { $0 ? "Whole Notebook" : "This Page" }
+                    Button("Export") { export(exportFormat, wholeNotebook: exportWholeNotebook) }
+                        .font(.system(size: 14, weight: .semibold))
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!(exportWholeNotebook ? notebook.canExport : notebook.canExportCurrentPage))
+                        .accessibilityIdentifier("exportConfirm")
+                        .padding(.trailing, 2)
                 }
             case .clearPage:
                 VStack(spacing: 8) {
@@ -476,6 +481,87 @@ private struct FountainNibIcon: View {
             .stroke(.foreground, style: StrokeStyle(lineWidth: 1.7, lineJoin: .round))
             Circle().fill(.foreground).frame(width: 3.5, height: 3.5).offset(y: -2)
         }
+    }
+}
+
+/// A row of choices with a highlight that slides to the selected one.
+private struct SlidingSwitch<Value: Hashable, Content: View>: View {
+    @Binding var selection: Value
+    let options: [Value]
+    var isEnabled: (Value) -> Bool = { _ in true }
+    @ViewBuilder let content: (Value) -> Content
+    let accessibilityLabel: (Value) -> String
+    @Namespace private var thumb
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.self) { option in
+                Button {
+                    withAnimation(.smooth(duration: 0.25)) { selection = option }
+                } label: {
+                    content(option)
+                        .padding(.horizontal, 12)
+                        .frame(height: 44)
+                        .background {
+                            if selection == option {
+                                RoundedRectangle(cornerRadius: 9)
+                                    .fill(Color.blue.opacity(0.14))
+                                    .matchedGeometryEffect(id: "thumb", in: thumb)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!isEnabled(option))
+                .accessibilityLabel(accessibilityLabel(option))
+                .accessibilityAddTraits(selection == option ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+/// A small page with a folded corner and a coloured file-type label, like a file icon.
+private struct FileBadge: View {
+    let text: String
+    let tint: Color
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            FoldedPage()
+                .fill(Color.white)
+                .overlay(FoldedPage().stroke(Color.primary, style: StrokeStyle(lineWidth: 1.3, lineJoin: .round)))
+                .frame(width: 21, height: 27)
+                .padding(.leading, 5)
+            Text(text)
+                .font(.system(size: 7.5, weight: .heavy))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 2.5)
+                .padding(.vertical, 1.5)
+                .background(tint, in: RoundedRectangle(cornerRadius: 2.5))
+                .padding(.bottom, 4)
+        }
+        .frame(width: 26, height: 27)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A page outline with its top right corner folded over.
+private struct FoldedPage: Shape {
+    func path(in rect: CGRect) -> Path {
+        let fold = rect.width * 0.34
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - fold, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + fold))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.closeSubpath()
+        path.move(to: CGPoint(x: rect.maxX - fold, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - fold, y: rect.minY + fold))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + fold))
+        return path
     }
 }
 

@@ -32,7 +32,7 @@ extension InkColor {
 /// history shared by every page, and saving. Editing itself lives in `PageModel`.
 @MainActor
 final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelegate, PageModelHost {
-    enum OptionStrip { case tools, colors, widths, eraser, clearPage }
+    enum OptionStrip { case tools, colors, widths, eraser, clearPage, export }
 
     @Published private(set) var settings = ToolSettings()
     @Published var openStrip: OptionStrip?
