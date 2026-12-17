@@ -17,9 +17,9 @@ private struct NotebookEditorView: View {
     let onClose: () -> Void
     @StateObject private var editor = EditorState()
     @Namespace private var glassNamespace
-    /// The export strip's last choices, kept across launches.
-    @AppStorage("exportFormat") private var exportFormat = Export.Format.pdf
-    @AppStorage("exportWholeNotebook") private var exportWholeNotebook = false
+    /// The export strip's last choices, kept across launches. PNG of this page at first.
+    @AppStorage("exportFormat2") private var exportFormat = Export.Format.png
+    @AppStorage("exportWholeNotebook2") private var exportWholeNotebook = false
 
     var body: some View {
         ZStack {
@@ -334,7 +334,7 @@ private struct NotebookEditorView: View {
                 }
             case .export:
                 HStack(spacing: 10) {
-                    SlidingSwitch(selection: $exportFormat, options: [.pdf, .png]) { format in
+                    SlidingSwitch(selection: $exportFormat, options: [.png, .pdf]) { format in
                         FileBadge(text: format == .pdf ? "PDF" : "PNG",
                                   tint: format == .pdf ? Color(red: 0.84, green: 0.20, blue: 0.17) : Color(red: 0.16, green: 0.47, blue: 0.85))
                             .frame(width: 44)

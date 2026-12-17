@@ -24,6 +24,7 @@ final class ExportUITests: XCTestCase {
         }
         let formatButton = app.buttons[format]
         XCTAssertTrue(formatButton.waitForExistence(timeout: 3), "export strip opens")
+        XCTAssertLessThan(app.buttons["PNG"].frame.minX, app.buttons["PDF"].frame.minX, "PNG comes before PDF")
         formatButton.tap()
         app.buttons[wholeNotebook ? "Whole Notebook" : "This Page"].tap()
         XCTAssertTrue(app.buttons[format].isSelected)
