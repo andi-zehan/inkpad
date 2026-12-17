@@ -19,7 +19,9 @@ struct LibraryView: View {
         }
         .overlay(alignment: .bottom) {
             if let banner = library.banner {
-                BannerView(banner: banner) { library.undo() }
+                BannerView(banner: banner) {
+                    if library.banner?.id == banner.id { library.undo() }
+                }
                     .padding(.bottom, 24)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .task(id: banner.id) {

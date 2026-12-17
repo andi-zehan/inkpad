@@ -41,10 +41,14 @@ final class LibraryModel: ObservableObject {
     private var lastSettings: ToolSettings?
     private static let lastOpenKey = "LastOpenNotebook"
 
-    init() {
+    convenience init() {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        store = LibraryStore(root: support.appendingPathComponent("Notebooks", isDirectory: true),
-                             legacyDrawingURL: support.appendingPathComponent("drawing.pkdrawing"))
+        self.init(store: LibraryStore(root: support.appendingPathComponent("Notebooks", isDirectory: true),
+                                       legacyDrawingURL: support.appendingPathComponent("drawing.pkdrawing")))
+    }
+
+    init(store: LibraryStore) {
+        self.store = store
         do {
             let opened = try store.open()
             manifest = opened.manifest
@@ -240,9 +244,10 @@ final class LibraryModel: ObservableObject {
 
     /// Puts an item from Recently Deleted back where it was.
     func recover(_ id: UUID) {
-        guard let entry = manifest?.deletedItem(id) else { return }
+        guard let deleted = manifest?.deleted, let index = deleted.firstIndex(where: { $0.item.id == id }) else { return }
+        let entry = deleted[index]
         let name = name(of: entry.item)
-        let change = LibraryChange.recovered(id, name: name)
+        let change = LibraryChange.recovered(entry, index: index, notebookName: summaries[id]?.name)
         if apply(change, undoing: false) {
             record(change)
             show("Recovered “\(name)” to \(folderName(manifest?.parent(of: id)))")
@@ -279,6 +284,7 @@ final class LibraryModel: ObservableObject {
     }
 
     private func record(_ change: LibraryChange) {
+        banner = nil
         undoStack.append(change)
         redoStack.removeAll()
     }
@@ -303,8 +309,12 @@ final class LibraryModel: ObservableObject {
             return undoing ? trash(id) : untrash(id)
         case .deleted(let id, _):
             return undoing ? untrash(id) : trash(id)
-        case .recovered(let id, _):
-            return undoing ? trash(id) : untrash(id)
+        case .recovered(let entry, let index, let notebookName):
+            guard undoing else { return untrash(entry.item.id) }
+            return self.change("The recovery could not be undone.") { manifest in
+                try store.undoRecovery(entry, at: index, notebookName: notebookName, library: &manifest)
+                if case .notebook(let id) = entry.item { refreshSummary(id) }
+            }
         case .renamed(let item, let from, let to):
             let name = undoing ? from : to
             return self.change("The name could not be changed.") { manifest in
@@ -372,7 +382,7 @@ final class LibraryModel: ObservableObject {
         do {
             try body(&changed)
             manifest = changed
-            closeMissingFolders()
+            updateFolderPath()
             return true
         } catch {
             errorMessage = "\(failure) Please try again."
@@ -380,11 +390,12 @@ final class LibraryModel: ObservableObject {
         }
     }
 
-    private func closeMissingFolders() {
-        guard let manifest else { return }
-        if let index = path.firstIndex(where: { $0 != Self.recentlyDeletedID && manifest.folder($0) == nil }) {
-            path.removeSubrange(index...)
-        }
+    private func updateFolderPath() {
+        guard let current = path.last, current != Self.recentlyDeletedID else { return }
+        // Keep the deepest surviving folder visible, even if an ancestor moved.
+        let visible = path.last { folder($0) != nil }
+        let updated = visible.map { folderPath(to: $0) } ?? []
+        if path != updated { path = updated }
     }
 
     /// Shows an error and returns true if the name is already used there.
@@ -416,7 +427,7 @@ extension LibraryItem {
 enum LibraryChange {
     case created(UUID, name: String)
     case deleted(UUID, name: String)
-    case recovered(UUID, name: String)
+    case recovered(DeletedItem, index: Int, notebookName: String?)
     case renamed(LibraryItem, from: String, to: String)
     case recolored(UUID, from: FolderColor, to: FolderColor)
     case moved(UUID, name: String, fromParent: UUID?, fromIndex: Int, to: UUID?)
