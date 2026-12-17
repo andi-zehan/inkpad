@@ -30,7 +30,7 @@ enum WritingTool: String, CaseIterable, Identifiable {
         switch self {
         case .ballpen: [1.3, 2, 3.5]
         case .fountainPen: [2.5, 4, 7]
-        case .marker: [32, 44, 60]
+        case .marker: [40, 50, 60]
         }
     }
 

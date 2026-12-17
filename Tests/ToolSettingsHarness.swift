@@ -33,7 +33,7 @@ enum ToolSettingsHarness {
         expect(WritingTool.fountainPen.colors == WritingTool.ballpen.colors, "fountain pen shares the ballpen palette")
         expect(WritingTool.marker.colors == [.yellow, .red, .blue, .green], "marker palette order")
         expect(InkColor.allCases == [.black, .blue, .cyan, .green, .lightGreen, .red, .yellow, .white], "stable swatch order")
-        expect(WritingTool.marker.widths == [32, 44, 60], "marker widths start at the former maximum")
+        expect(WritingTool.marker.widths == [40, 50, 60], "marker widths step up to PencilKit's 60 maximum")
         expect(settings.selection(for: .marker).widthIndex == 0, "marker defaults to its thinnest width")
         expect(WritingTool.allCases.map(\.inkType) == [.monoline, .fountainPen, .marker], "native ink type mapping")
 
