@@ -28,8 +28,8 @@ enum WritingTool: String, CaseIterable, Identifiable {
 
     var widths: [CGFloat] {
         switch self {
-        case .ballpen: [1.3, 2, 3.5]
-        case .fountainPen: [2.5, 4, 7]
+        case .ballpen: [2, 3, 4] // 4 is PencilKit's monoline maximum
+        case .fountainPen: [4, 7, 10]
         case .marker: [40, 50, 60]
         }
     }
@@ -39,9 +39,10 @@ enum WritingTool: String, CaseIterable, Identifiable {
     /// PencilKit stored for hand-drawn strokes on iPad. Nil for tools that don't snap shapes.
     var shapePointSizes: [CGFloat]? {
         switch self {
-        case .ballpen: [3.3, 4.0, 5.5]
+        // 4.0 measured for width 2; 5.0 and 6.0 estimated from 5.5 measured at the former width 3.5.
+        case .ballpen: [4.0, 5.0, 6.0]
         // Snapping is off for these. Measured sizes, should it be turned back on:
-        // fountain pen [3.54, 4.44, 6.16] for widths 2.5/4/7; marker 22.28 for width 32
+        // fountain pen [3.54, 4.44, 6.16] for widths 2.5/4/7 (10 not measured); marker 22.28 for width 32
         // (8.23 and 13.78 for the former 12 and 20; 44 and 60 not measured).
         case .fountainPen, .marker: nil
         }
