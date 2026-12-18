@@ -18,6 +18,8 @@ targets:
       path: Inkpad/Info.plist
       properties:
         CFBundleDisplayName: Inkpad
+        # Lets the share sheet offer Save Image for exported PNGs. Add-only: Inkpad can't read the library.
+        NSPhotoLibraryAddUsageDescription: Inkpad saves exported pages to your photo library when you choose Save Image.
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
