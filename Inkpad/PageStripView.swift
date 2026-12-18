@@ -22,18 +22,25 @@ final class PageStripView: UIView, UIScrollViewDelegate {
         /// Room for the floating toolbar above the page at fit, below the safe area.
         static let toolbarReserve: CGFloat = 74
         static let maxZoomOverFit: CGFloat = 4
-        /// How far past the last page a swipe must pull to create a page.
+        /// How far past the first or last page a swipe must pull to create a page.
         static let addPageOverscroll: CGFloat = 110
     }
 
+    /// The end of the notebook a pull adds a page at.
+    enum Edge { case start, end }
+
     var onCurrentPageChange: ((Int) -> Void)?
+    /// A pull past the last page asks for a page at the end.
     var onAddPage: (() -> Void)?
+    /// A pull before the first page asks for a page at the start.
+    var onInsertPageAtStart: (() -> Void)?
     var onNavigationBegan: (() -> Void)?
 
     let overlay = EditorInteractionView()
     private let pager = PagerScrollView()
     private let touches = StripTouchObserver()
-    private let addIndicator = AddPageIndicator()
+    private let startIndicator = AddPageIndicator()
+    private let endIndicator = AddPageIndicator()
     private let pencilInteraction = UIPencilInteraction()
     private var slots: [PageSlotView] = []
     private(set) var currentIndex = 0
@@ -46,11 +53,13 @@ final class PageStripView: UIView, UIScrollViewDelegate {
     private var addHold: Task<Void, Never>?
     private var holdPosition: CGFloat?
     private var addedDuringDrag = false
-    private var addArmed = false {
+    /// The edge whose "+" is pulled far enough to add a page by holding, if any.
+    private var armedEdge: Edge? {
         didSet {
-            guard addArmed != oldValue else { return }
-            addIndicator.isArmed = addArmed
-            if addArmed { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+            guard armedEdge != oldValue else { return }
+            startIndicator.isArmed = armedEdge == .start
+            endIndicator.isArmed = armedEdge == .end
+            if armedEdge != nil { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
         }
     }
 
@@ -64,7 +73,8 @@ final class PageStripView: UIView, UIScrollViewDelegate {
         pager.delegate = self
         pager.navigationGate = touches
         addSubview(pager)
-        pager.addSubview(addIndicator)
+        pager.addSubview(startIndicator)
+        pager.addSubview(endIndicator)
         addSubview(overlay)
         addInteraction(pencilInteraction)
 
@@ -195,8 +205,10 @@ final class PageStripView: UIView, UIScrollViewDelegate {
             slot.topReserve = topReserve
             slot.fitPage()
         }
-        addIndicator.center = CGPoint(x: CGFloat(slots.count) * slotStride + Layout.addPageOverscroll / 2 - Layout.gap,
-                                      y: topReserve + (bounds.height - topReserve) / 2)
+        let indicatorY = topReserve + (bounds.height - topReserve) / 2
+        startIndicator.center = CGPoint(x: -Layout.addPageOverscroll / 2, y: indicatorY)
+        endIndicator.center = CGPoint(x: CGFloat(slots.count) * slotStride + Layout.addPageOverscroll / 2 - Layout.gap,
+                                      y: indicatorY)
         pager.contentOffset = CGPoint(x: CGFloat(currentIndex) * slotStride, y: 0)
         refreshLivePages()
         pageDidChange()
@@ -248,7 +260,7 @@ final class PageStripView: UIView, UIScrollViewDelegate {
         if addedDuringDrag, slots.indices.contains(currentIndex) {
             targetContentOffset.pointee.x = CGFloat(currentIndex) * slotStride
         }
-        addArmed = false
+        armedEdge = nil
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
@@ -270,13 +282,18 @@ final class PageStripView: UIView, UIScrollViewDelegate {
         if overlay.needsRedrawWhenPageMoves { overlay.setNeedsDisplay() }
     }
 
-    /// Past the last page, a "+" appears; holding the pull creates a page.
+    /// Before the first page or past the last, a "+" appears; holding the pull creates a
+    /// page at that end.
     private func updateAddIndicator() {
-        let overscroll = pager.contentOffset.x - max(0, pager.contentSize.width - pager.bounds.width)
-        addIndicator.alpha = min(1, max(0, overscroll / Layout.addPageOverscroll))
-        let eligible = !suppressScrollCommit && pager.isDragging && !addedDuringDrag && overscroll >= Layout.addPageOverscroll
-        addArmed = eligible
-        guard eligible else { cancelAddHold(); return }
+        let startOverscroll = -pager.contentOffset.x
+        let endOverscroll = pager.contentOffset.x - max(0, pager.contentSize.width - pager.bounds.width)
+        startIndicator.alpha = min(1, max(0, startOverscroll / Layout.addPageOverscroll))
+        endIndicator.alpha = min(1, max(0, endOverscroll / Layout.addPageOverscroll))
+        let edge: Edge? = startOverscroll >= Layout.addPageOverscroll ? .start
+            : endOverscroll >= Layout.addPageOverscroll ? .end : nil
+        let eligible = !suppressScrollCommit && pager.isDragging && !addedDuringDrag
+        armedEdge = eligible ? edge : nil
+        guard armedEdge != nil else { cancelAddHold(); return }
         // A continuing pull is not a hold. Small offset noise does not restart the clock.
         if let holdPosition, abs(pager.contentOffset.x - holdPosition) < 3 { return }
         cancelAddHold()
@@ -295,18 +312,21 @@ final class PageStripView: UIView, UIScrollViewDelegate {
     }
 
     private func finishAddHold() {
-        guard addArmed, pager.isDragging, !addedDuringDrag,
+        guard let edge = armedEdge, pager.isDragging, !addedDuringDrag,
               touches.blockReason(ignoringPalms: false) == nil else { return }
         cancelAddHold()
         addedDuringDrag = true
-        addArmed = false
+        armedEdge = nil
         dragStartIndex = nil
-        onAddPage?()
+        switch edge {
+        case .start: onInsertPageAtStart?()
+        case .end: onAddPage?()
+        }
     }
 
     private func cancelNavigation(pencil: Bool) {
         cancelAddHold()
-        addArmed = false
+        armedEdge = nil
         let restore = addedDuringDrag ? currentIndex : (dragStartIndex ?? currentIndex)
         suppressScrollCommit = true
         scrollingToPage = false
@@ -706,7 +726,7 @@ private extension UITouch {
 
 // MARK: - Add page indicator
 
-/// The "+" that appears when pulling past the last page.
+/// The "+" that appears when pulling before the first page or past the last.
 final class AddPageIndicator: UIView {
     private let icon = UIImageView()
     private let label = UILabel()
