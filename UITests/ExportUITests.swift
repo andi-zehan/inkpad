@@ -121,6 +121,25 @@ final class ExportUITests: XCTestCase {
         XCTAssertFalse(app.alerts["Inkpad"].exists, "no error")
     }
 
+    /// PNGs can go to Photos. The first time, iPadOS asks for permission to add photos.
+    func testSavePageImageToPhotos() {
+        export("PNG", wholeNotebook: false)
+        _ = shareSheet(expectedName: "-001")
+        let saveImage = app.cells["Save Image"]
+        XCTAssertTrue(saveImage.waitForExistence(timeout: 5), "Save Image is offered")
+        saveImage.tap()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        for alert in [springboard.alerts.firstMatch, app.alerts.firstMatch] where alert.waitForExistence(timeout: 3) {
+            add(XCTAttachment(screenshot: app.screenshot()).named("photos-permission"))
+            for label in ["Allow", "Allow Access", "OK"] where alert.buttons[label].firstMatch.exists {
+                alert.buttons[label].firstMatch.tap()
+                break
+            }
+        }
+        XCTAssertTrue(app.buttons["exportConfirm"].waitForNonExistence(timeout: 10), "export strip closes after saving")
+        XCTAssertFalse(app.alerts["Inkpad"].exists, "no error")
+    }
+
     func testLibraryHasNoExport() {
         app.showLibrary()
         let notebook = app.buttons.matching(identifier: "notebook").firstMatch
