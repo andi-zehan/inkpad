@@ -49,6 +49,8 @@ final class PageModel: NSObject, ObservableObject, Identifiable, PKCanvasViewDel
     private var selectionStrokeCount: Int?
     @Published private(set) var hasInk = false
     @Published private(set) var hasUnreadableDrawing = false
+    /// The page's ruling. Changed by the notebook, which saves it and records the undo step.
+    @Published var paper: PaperStyle
 
     private var liveCanvas: InkCanvasView?
     private var unloadedDrawing: PKDrawing?
@@ -94,11 +96,13 @@ final class PageModel: NSObject, ObservableObject, Identifiable, PKCanvasViewDel
     private var suppressDrawingChange = false
 
     var drawing: PKDrawing { canvas.drawing }
+    var style: PageStyle { PageStyle(paper: paper, orientation: size.width > size.height ? .landscape : .portrait) }
     var canClear: Bool { !hasUnreadableDrawing && (hasInk || !photos.isEmpty) }
 
-    init(id: UUID = UUID(), size: CGSize, undoManager: UndoManager) {
+    init(id: UUID = UUID(), size: CGSize, paper: PaperStyle = .squared, undoManager: UndoManager) {
         self.id = id
         self.size = size
+        self.paper = paper
         self.undoManager = undoManager
         visibleRect = CGRect(origin: .zero, size: size)
         super.init()

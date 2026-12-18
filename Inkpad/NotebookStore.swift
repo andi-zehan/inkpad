@@ -18,6 +18,24 @@ enum PageSize {
     }
 }
 
+/// The ruling printed on a page.
+enum PaperStyle: String, Codable, CaseIterable {
+    case squared, lined, dotted, blank
+}
+
+/// A notebook's cover colour. A notebook without one is a quick note.
+enum CoverColor: String, Codable, CaseIterable {
+    case charcoal, navy, forest, burgundy, ochre, sand
+}
+
+/// One page's paper and orientation. Pages are always A4.
+struct PageStyle: Codable, Equatable {
+    var paper: PaperStyle
+    var orientation: PageOrientation
+
+    var size: CGSize { PageSize.a4(orientation) }
+}
+
 /// `notebook.json` inside a notebook package. Display names live here, never in file names.
 struct NotebookManifest: Codable, Equatable {
     static let currentVersion = 1
@@ -31,8 +49,36 @@ struct NotebookManifest: Codable, Equatable {
     var pageHeight: Double
     var pages: [UUID]
     var created: Date
+    /// The cover colour; nil for a quick note. Notebooks from before covers have none.
+    var cover: CoverColor?
+    /// Each page's paper and orientation, by page id. A page missing here (any page from
+    /// before page styles) is squared and has the notebook's page size.
+    var pageStyles: [String: PageStyle]?
+    /// What a new page gets: the paper and orientation last chosen in the notebook.
+    var newPageStyle: PageStyle?
 
+    /// The notebook's original page size; pages without a style of their own have it.
     var pageSize: CGSize { CGSize(width: pageWidth, height: pageHeight) }
+
+    func style(of page: UUID) -> PageStyle {
+        pageStyles?[page.uuidString] ?? PageStyle(paper: .squared, orientation: orientation)
+    }
+
+    func size(of page: UUID) -> CGSize {
+        pageStyles?[page.uuidString]?.size ?? pageSize
+    }
+
+    var styleForNewPages: PageStyle {
+        newPageStyle ?? PageStyle(paper: .squared, orientation: orientation)
+    }
+
+    /// Sets the pages, and keeps styles only for pages still in the notebook.
+    mutating func setPages(_ order: [UUID], styles: [UUID: PageStyle] = [:]) {
+        pages = order
+        var kept = (pageStyles ?? [:]).filter { key, _ in order.contains { $0.uuidString == key } }
+        for (id, style) in styles { kept[id.uuidString] = style }
+        pageStyles = kept.isEmpty ? nil : kept
+    }
 }
 
 /// `library.json`: folders and the order of their contents, and what is in Recently Deleted.
@@ -250,17 +296,25 @@ struct LibraryManifest: Codable, Equatable {
 /// Names within one folder: two folders, or two notebooks, may not share a name there.
 /// Names match ignoring case and surrounding spaces, as in Files.
 enum LibraryNames {
+    /// The name to show: an untitled quick note shows when it was created.
+    static func display(_ name: String, created: Date) -> String {
+        key(name).isEmpty ? created.formatted(date: .abbreviated, time: .shortened) : name
+    }
+
     static func key(_ name: String) -> String {
         name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
+    /// Untitled quick notes never clash: they have no name to clash with.
     static func isTaken(_ name: String, among names: [String]) -> Bool {
         let wanted = key(name)
+        guard !wanted.isEmpty else { return false }
         return names.contains { key($0) == wanted }
     }
 
     /// `base` if it's free, otherwise `base 2`, `base 3`, …
     static func unique(_ base: String, among names: [String]) -> String {
+        guard !key(base).isEmpty else { return base }   // an untitled quick note
         let taken = Set(names.map(key))
         guard taken.contains(key(base)) else { return base }
         var number = 2
@@ -356,12 +410,19 @@ enum LibraryItem: Codable, Equatable, Identifiable {
 /// What the library shows for a notebook, read from its package.
 struct NotebookSummary: Equatable {
     var id: UUID
+    /// Empty for an untitled quick note; `displayName` is what to show.
     var name: String
+    var created: Date
+    var cover: CoverColor?
+    /// The first page's size and paper, for the library tile.
     var pageSize: CGSize
+    var firstPaper: PaperStyle
     var pageCount: Int
     var firstPage: UUID?
     /// The newest of the notebook's files: a saved page, or a change to its page order or name.
     var modified: Date
+
+    var displayName: String { LibraryNames.display(name, created: created) }
 }
 
 enum NotebookStoreError: LocalizedError {
@@ -473,21 +534,30 @@ struct NotebookStore {
         func date(_ url: URL) -> Date? { (try? manager.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date }
         let pageDates = manifest.pages.compactMap { date(pageURL($0)) }
         let modified = (pageDates + [date(manifestURL), manifest.created].compactMap { $0 }).max() ?? manifest.created
-        return NotebookSummary(id: manifest.id, name: manifest.name, pageSize: manifest.pageSize,
+        let first = manifest.pages.first
+        return NotebookSummary(id: manifest.id, name: manifest.name, created: manifest.created, cover: manifest.cover,
+                               pageSize: first.map(manifest.size(of:)) ?? manifest.pageSize,
+                               firstPaper: first.map { manifest.style(of: $0).paper } ?? .squared,
                                pageCount: manifest.pages.count, firstPage: manifest.pages.first, modified: modified)
     }
 
     /// Builds a complete package in a temporary folder and moves it into place, so a
     /// half-written notebook never appears. `firstPage` is copied byte for byte.
+    /// Without `style`, the first page is squared, as notebooks were before page styles.
     static func create(in root: URL, name: String, orientation: PageOrientation, created: Date,
+                       cover: CoverColor? = nil, style: PageStyle? = nil,
                        firstPage: URL? = nil) throws -> NotebookStore {
         let fileManager = FileManager.default
         try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
+        let orientation = style?.orientation ?? orientation
+        let first = UUID()
         let manifest = NotebookManifest(version: NotebookManifest.currentVersion, id: UUID(), name: name,
                                         orientation: orientation,
                                         pageWidth: PageSize.a4(orientation).width,
                                         pageHeight: PageSize.a4(orientation).height,
-                                        pages: [UUID()], created: created)
+                                        pages: [first], created: created, cover: cover,
+                                        pageStyles: style.map { [first.uuidString: $0] },
+                                        newPageStyle: style)
         let staging = NotebookStore(url: root.appendingPathComponent(".creating-\(manifest.id.uuidString)", isDirectory: true))
         try fileManager.createDirectory(at: staging.pagesURL, withIntermediateDirectories: true)
         do {
@@ -573,9 +643,10 @@ struct LibraryStore {
     }
 
     /// Creates an empty notebook at the end of a folder (or the top level).
-    func createNotebook(name: String, orientation: PageOrientation, in folder: UUID?,
-                        library manifest: inout LibraryManifest, now: Date = Date()) throws -> UUID {
-        let created = try NotebookStore.create(in: root, name: name, orientation: orientation, created: now)
+    func createNotebook(name: String, orientation: PageOrientation, cover: CoverColor? = nil, style: PageStyle? = nil,
+                        in folder: UUID?, library manifest: inout LibraryManifest, now: Date = Date()) throws -> UUID {
+        let created = try NotebookStore.create(in: root, name: name, orientation: orientation, created: now,
+                                               cover: cover, style: style)
         let id = try created.loadManifest().id
         var changed = manifest
         // If the folder vanished meanwhile, the notebook goes to the top level.

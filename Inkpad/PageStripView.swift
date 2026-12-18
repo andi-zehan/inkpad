@@ -448,10 +448,11 @@ final class PageSlotView: UIScrollView {
 
 // MARK: - Page view
 
-/// One page in page coordinates: paper, grid, photos and, while live, the page's canvas.
+/// One page in page coordinates: paper and its ruling, photos and, while live, the page's canvas.
 final class PageView: UIView {
     let page: PageModel
     private let grid = CAShapeLayer()
+    private var paperSubscription: AnyCancellable?
     private let photoLayer = UIView()
     private var photoViews: [UUID: UIImageView] = [:]
     private var shownPhotos: [PagePhoto] = []
@@ -460,6 +461,12 @@ final class PageView: UIView {
     static let paper = UIColor(red: 0.992, green: 0.986, blue: 0.968, alpha: 1)
     static let gridSpacing: CGFloat = 28
     static let gridColor = UIColor(red: 0.55, green: 0.64, blue: 0.72, alpha: 0.28)
+    /// Lined paper: a wider spacing, like ruled paper, below a blank top margin.
+    static let lineSpacing: CGFloat = 56
+    static let lineTopMargin: CGFloat = 168
+    static let dotSpacing: CGFloat = 42
+    static let dotRadius: CGFloat = 2.2
+    static let dotColor = UIColor(red: 0.45, green: 0.53, blue: 0.62, alpha: 0.55)
 
     init(page: PageModel) {
         self.page = page
@@ -472,10 +479,8 @@ final class PageView: UIView {
         layer.shadowPath = UIBezierPath(rect: bounds).cgPath
 
         grid.frame = bounds
-        grid.path = Self.gridPath(size: page.size)
-        grid.strokeColor = Self.gridColor.cgColor
-        grid.fillColor = nil
         layer.addSublayer(grid)
+        paperSubscription = page.$paper.sink { [weak self] paper in self?.showPaper(paper) }
 
         photoLayer.frame = bounds
         photoLayer.isUserInteractionEnabled = false
@@ -510,22 +515,57 @@ final class PageView: UIView {
         CATransaction.commit()
     }
 
-    /// Draws the grid into a context in page coordinates, for thumbnails and PDF export.
-    static func drawGrid(in cg: CGContext, size: CGSize, lineWidth: CGFloat) {
+    private func showPaper(_ paper: PaperStyle) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        grid.path = Self.paperPath(paper, size: page.size)
+        // Dots are filled; lines are stroked.
+        grid.fillColor = paper == .dotted ? Self.dotColor.cgColor : nil
+        grid.strokeColor = paper == .dotted ? nil : Self.gridColor.cgColor
+        CATransaction.commit()
+    }
+
+    /// Draws the paper's ruling into a context in page coordinates, for thumbnails and export.
+    static func drawPaper(_ paper: PaperStyle, in cg: CGContext, size: CGSize, lineWidth: CGFloat) {
+        guard paper != .blank else { return }
         cg.saveGState()
-        cg.addPath(gridPath(size: size))
-        cg.setStrokeColor(gridColor.cgColor)
-        cg.setLineWidth(lineWidth)
-        cg.strokePath()
+        cg.addPath(paperPath(paper, size: size))
+        if paper == .dotted {
+            cg.setFillColor(dotColor.cgColor)
+            cg.fillPath()
+        } else {
+            cg.setStrokeColor(gridColor.cgColor)
+            cg.setLineWidth(lineWidth)
+            cg.strokePath()
+        }
         cg.restoreGState()
     }
 
-    private static func gridPath(size: CGSize) -> CGPath {
+    /// The ruling in page coordinates. Dots are filled circles of `dotRadius`.
+    static func paperPath(_ paper: PaperStyle, size: CGSize, dotRadius: CGFloat = dotRadius) -> CGPath {
         let path = CGMutablePath()
-        var x = gridSpacing
-        while x < size.width { path.move(to: CGPoint(x: x, y: 0)); path.addLine(to: CGPoint(x: x, y: size.height)); x += gridSpacing }
-        var y = gridSpacing
-        while y < size.height { path.move(to: CGPoint(x: 0, y: y)); path.addLine(to: CGPoint(x: size.width, y: y)); y += gridSpacing }
+        switch paper {
+        case .squared:
+            var x = gridSpacing
+            while x < size.width { path.move(to: CGPoint(x: x, y: 0)); path.addLine(to: CGPoint(x: x, y: size.height)); x += gridSpacing }
+            var y = gridSpacing
+            while y < size.height { path.move(to: CGPoint(x: 0, y: y)); path.addLine(to: CGPoint(x: size.width, y: y)); y += gridSpacing }
+        case .lined:
+            var y = lineTopMargin
+            while y < size.height - lineSpacing / 2 { path.move(to: CGPoint(x: 0, y: y)); path.addLine(to: CGPoint(x: size.width, y: y)); y += lineSpacing }
+        case .dotted:
+            var y = dotSpacing
+            while y < size.height {
+                var x = dotSpacing
+                while x < size.width {
+                    path.addEllipse(in: CGRect(x: x - dotRadius, y: y - dotRadius, width: 2 * dotRadius, height: 2 * dotRadius))
+                    x += dotSpacing
+                }
+                y += dotSpacing
+            }
+        case .blank:
+            break
+        }
         return path
     }
 

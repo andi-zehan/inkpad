@@ -117,6 +117,11 @@ private struct NotebookEditorView: View {
                     }
                     .disabled(page.hasUnreadableDrawing)
                     if !compact {
+                        toolButton("Style", symbol: "paintpalette", selected: notebook.openStrip == .style) {
+                            notebook.toggleStrip(.style)
+                        }
+                        .accessibilityIdentifier("styleOptions")
+                        .disabled(page.hasUnreadableDrawing)
                         toolButton("Export", symbol: "arrow.up.doc", selected: notebook.openStrip == .export) {
                             notebook.toggleStrip(.export)
                         }
@@ -192,6 +197,7 @@ private struct NotebookEditorView: View {
                 Button("Clear Page", systemImage: "trash", role: .destructive) { notebook.toggleStrip(.clearPage) }
                     .disabled(!page.canClear)
                 Divider()
+                Button("Style", systemImage: "paintpalette") { notebook.toggleStrip(.style) }
                 Button("Export", systemImage: "arrow.up.doc") { notebook.toggleStrip(.export) }
                     .disabled(!notebook.canExportCurrentPage)
             } label: {
@@ -346,6 +352,8 @@ private struct NotebookEditorView: View {
                         .background { ShareSheetAnchor { [editor] in editor.exportAnchor = $0 } }
                         .padding(.trailing, 2)
                 }
+            case .style:
+                styleStrip
             case .clearPage:
                 VStack(spacing: 8) {
                     Text("Remove all ink and photos? You can undo this action.")
@@ -369,6 +377,82 @@ private struct NotebookEditorView: View {
         }
         .padding(7)
         .panelBackground(RoundedRectangle(cornerRadius: 16), id: "strip", in: glassNamespace)
+    }
+
+    /// Paper and orientation for this page and pages added later, and the cover.
+    private var styleStrip: some View {
+        let canTurn = notebook.canChangeCurrentPageOrientation
+        return VStack(alignment: .leading, spacing: 8) {
+            styleRow("Paper") {
+                ForEach(PaperStyle.allCases, id: \.self) { paper in
+                    styleChoice(page.paper == paper, title: paper.title, label: "\(paper.title) paper") {
+                        notebook.selectPaper(paper)
+                    } preview: {
+                        PaperPreview(paper: paper, orientation: page.style.orientation).frame(width: 40, height: 40)
+                    }
+                }
+            }
+            styleRow("Pages") {
+                ForEach([PageOrientation.portrait, .landscape], id: \.self) { orientation in
+                    styleChoice(notebook.newPageStyle.orientation == orientation, title: orientation.title, label: orientation.title) {
+                        notebook.selectOrientation(orientation)
+                    } preview: {
+                        PaperPreview(paper: page.paper, orientation: orientation).frame(width: 40, height: 40)
+                    }
+                }
+            }
+            styleRow("Cover") {
+                styleChoice(notebook.cover == nil, title: "None", label: "No cover") {
+                    notebook.selectCover(nil)
+                } preview: {
+                    PaperPreview(paper: .blank, orientation: .portrait)
+                        .overlay { Image(systemName: "square.and.pencil").font(.system(size: 12)).foregroundStyle(.secondary) }
+                        .frame(width: 40, height: 40)
+                }
+                ForEach(CoverColor.allCases, id: \.self) { color in
+                    styleChoice(notebook.cover == color, title: color.title, label: "\(color.title) cover") {
+                        notebook.selectCover(color)
+                    } preview: {
+                        NotebookCoverView(color: color, title: nil).frame(width: 30, height: 40)
+                    }
+                }
+            }
+            Text(canTurn || page.style.orientation == notebook.newPageStyle.orientation
+                 ? "Paper and orientation apply to this page and to pages you add after it."
+                 : "Paper applies to this page and new pages. This page has writing, so only new pages turn.")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 6)
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
+    }
+
+    private func styleRow<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 4) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 52, alignment: .leading)
+                .padding(.leading, 6)
+            content()
+        }
+    }
+
+    private func styleChoice<Preview: View>(_ selected: Bool, title: String, label: String, action: @escaping () -> Void,
+                                            @ViewBuilder preview: () -> Preview) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                preview()
+                Text(title).font(.system(size: 10, weight: selected ? .semibold : .medium)).lineLimit(1)
+            }
+            .frame(width: 62, height: 60)
+            .background(selected ? Color.blue.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 11))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 
     private var selectionBar: some View {

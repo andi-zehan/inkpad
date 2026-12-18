@@ -99,7 +99,7 @@ final class LibraryModel: ObservableObject {
 
     /// Whether the destination already holds an item of the same kind with this item's name.
     func nameClashes(moving item: LibraryItem, to folder: UUID?) -> Bool {
-        isNameTaken(name(of: item), kind: item.kind, in: folder, excluding: item.id)
+        isNameTaken(storedName(of: item), kind: item.kind, in: folder, excluding: item.id)
     }
 
     var canUndo: Bool { !undoStack.isEmpty }
@@ -107,9 +107,15 @@ final class LibraryModel: ObservableObject {
 
     func name(of item: LibraryItem) -> String {
         switch item {
-        case .notebook(let id): summaries[id]?.name ?? "Unreadable Notebook"
+        case .notebook(let id): summaries[id]?.displayName ?? "Unreadable Notebook"
         case .folder(let folder): folder.name
         }
+    }
+
+    /// The stored name: empty for an untitled quick note. Name clashes are checked on this.
+    private func storedName(of item: LibraryItem) -> String {
+        if case .notebook(let id) = item { return summaries[id]?.name ?? "" }
+        return name(of: item)
     }
 
     /// Default name for a new notebook: today's date, numbered if the folder already has one.
@@ -121,10 +127,12 @@ final class LibraryModel: ObservableObject {
         LibraryNames.unique("New Folder", among: names(of: .folder, in: folder))
     }
 
-    /// Makes sure the notebook's cover is loaded: the cached first-page thumbnail if it's
-    /// current, otherwise rendered from the page and cached for next time.
+    /// Makes sure a quick note's tile image is loaded: the cached first-page thumbnail if it's
+    /// current, otherwise rendered from the page and cached for next time. Notebooks with a
+    /// cover colour show that instead.
     func loadCover(_ id: UUID) {
-        guard covers.image(for: id) == nil, let summary = summaries[id], let first = summary.firstPage else { return }
+        guard covers.image(for: id) == nil, let summary = summaries[id], summary.cover == nil,
+              let first = summary.firstPage else { return }
         let notebook = store.notebookStore(id)
         if let data = notebook.loadThumbnail(first), let image = UIImage(data: data) {
             covers.set(image, for: id)
@@ -132,7 +140,7 @@ final class LibraryModel: ObservableObject {
         }
         let saved: (drawing: PKDrawing, photos: [PagePhoto])?
         do { saved = try notebook.loadPage(first) } catch { return }   // unreadable: no cover
-        let image = PageThumbnails.render(pageSize: summary.pageSize, drawing: saved?.drawing ?? .init(),
+        let image = PageThumbnails.render(pageSize: summary.pageSize, paper: summary.firstPaper, drawing: saved?.drawing ?? .init(),
                                           photos: saved?.photos ?? [])
         covers.set(image, for: id)
         // Only a cache: a page with no file yet gets no thumbnail file either.
@@ -176,19 +184,28 @@ final class LibraryModel: ObservableObject {
 
     // MARK: Changes
 
-    /// Creates a notebook at the end of a folder and opens it.
-    func createNotebook(name: String, orientation: PageOrientation, in folder: UUID?) {
+    /// Creates a notebook with a cover at the end of a folder and opens it.
+    func createNotebook(name: String, cover: CoverColor, style: PageStyle, in folder: UUID?) {
         let name = cleaned(name, default: newNotebookName(in: folder))
         guard !refuseTaken(name, kind: .notebook, in: folder) else { return }
+        create(name: name, cover: cover, style: style, in: folder)
+    }
+
+    /// Quick notes have no cover and no name: blank portrait pages, opened straight away.
+    func createQuickNote(in folder: UUID?) {
+        create(name: "", cover: nil, style: PageStyle(paper: .blank, orientation: .portrait), in: folder)
+    }
+
+    private func create(name: String, cover: CoverColor?, style: PageStyle, in folder: UUID?) {
         var created: UUID?
         let done = change("The notebook could not be created.") { manifest in
-            let id = try store.createNotebook(name: name, orientation: orientation,
+            let id = try store.createNotebook(name: name, orientation: style.orientation, cover: cover, style: style,
                                               in: folder, library: &manifest)
             refreshSummary(id)
             created = id
         }
         if done, let created {
-            record(.created(created, name: name))
+            record(.created(created, name: summaries[created]?.displayName ?? name))
             open(created)
         }
     }
@@ -206,7 +223,7 @@ final class LibraryModel: ObservableObject {
 
     func rename(_ item: LibraryItem, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let old = self.name(of: item)
+        let old = storedName(of: item)
         guard !name.isEmpty, name != old else { return }
         guard !refuseTaken(name, kind: item.kind, in: parent(of: item.id), excluding: item.id) else { return }
         if apply(.renamed(item, from: old, to: name), undoing: false) {
