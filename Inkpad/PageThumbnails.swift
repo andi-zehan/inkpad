@@ -18,11 +18,11 @@ final class PageThumbnails: ObservableObject {
     func remove(_ id: UUID) { images[id] = nil }
 
     static func render(_ page: PageModel) -> UIImage {
-        render(pageSize: page.size, drawing: page.drawing, photos: page.photos)
+        render(pageSize: page.size, paper: page.paper, drawing: page.drawing, photos: page.photos)
     }
 
-    /// Paper, grid, photos, then ink, like the page on screen.
-    static func render(pageSize: CGSize, drawing: PKDrawing, photos: [PagePhoto]) -> UIImage {
+    /// Paper and its ruling, photos, then ink, like the page on screen.
+    static func render(pageSize: CGSize, paper: PaperStyle, drawing: PKDrawing, photos: [PagePhoto]) -> UIImage {
         let scale = pixelWidth / pageSize.width
         let size = CGSize(width: pixelWidth, height: (pageSize.height * scale).rounded())
         let format = UIGraphicsImageRendererFormat()
@@ -35,7 +35,7 @@ final class PageThumbnails: ObservableObject {
             cg.fill(CGRect(origin: .zero, size: size))
             cg.scaleBy(x: scale, y: scale)
 
-            PageView.drawGrid(in: cg, size: pageSize, lineWidth: 1 / scale)
+            PageView.drawPaper(paper, in: cg, size: pageSize, lineWidth: 1 / scale)
 
             for photo in photos { photo.image.draw(in: photo.frame) }
             if !drawing.strokes.isEmpty {

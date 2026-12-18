@@ -4,8 +4,8 @@ import UniformTypeIdentifiers
 
 /// Exports a page or a whole notebook as PDF or PNG.
 ///
-/// PDF: one A4 page per notebook page, with paper, grid, photos, then ink. The grid is
-/// vector lines; PencilKit can't export ink as vectors, so ink goes in as an image at
+/// PDF: one A4 page per notebook page, turned to match it, with paper and its ruling, photos,
+/// then ink. The ruling is vector lines or dots; PencilKit can't export ink as vectors, so ink goes in as an image at
 /// `inkPixelsPerPoint`, sharp in print but not selectable.
 ///
 /// PNG: one image per notebook page, the page itself without the PDF's paper margin, at the
@@ -30,7 +30,13 @@ enum Export {
         }
     }
 
-    typealias PageContent = (drawing: PKDrawing, photos: [PagePhoto])
+    /// One page to export: its ink and photos, and its size and paper.
+    struct PageContent {
+        var drawing: PKDrawing
+        var photos: [PagePhoto]
+        var size: CGSize
+        var paper: PaperStyle
+    }
 
     /// The PDF page for a notebook page size: A4, turned to match the notebook.
     static func paperSize(for pageSize: CGSize) -> CGSize {
@@ -65,26 +71,27 @@ enum Export {
     /// Makes a PDF in memory. Pages are loaded one at a time through `page`, so a long
     /// notebook never has every page in memory.
     @MainActor
-    static func pdf(title: String, fileName: String, pageSize: CGSize, pageCount: Int,
+    static func pdf(title: String, fileName: String, pageCount: Int,
                     page: (Int) throws -> PageContent) throws -> ExportFile {
-        let paper = paperSize(for: pageSize)
         let format = UIGraphicsPDFRendererFormat()
         format.documentInfo = [kCGPDFContextTitle as String: title, kCGPDFContextCreator as String: "Inkpad"]
-        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: paper), format: format)
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: a4Portrait), format: format)
         var failure: Error?
         let data = renderer.pdfData { context in
             for index in 0..<pageCount {
                 do {
                     try autoreleasepool {
                         let content = try page(index)
-                        context.beginPage()
+                        // Pages can differ in orientation; each PDF page follows its own.
+                        let paper = paperSize(for: content.size)
+                        context.beginPage(withBounds: CGRect(origin: .zero, size: paper), pageInfo: [:])
                         let cg = context.cgContext
-                        let (scale, origin) = placement(of: pageSize, on: paper)
+                        let (scale, origin) = placement(of: content.size, on: paper)
                         PageView.paper.setFill()
                         cg.fill(CGRect(origin: .zero, size: paper))
                         cg.translateBy(x: origin.x, y: origin.y)
                         cg.scaleBy(x: scale, y: scale)
-                        draw(content, pageSize: pageSize, paperScale: scale, in: cg)
+                        draw(content, paperScale: scale, in: cg)
                     }
                 } catch {
                     failure = error
@@ -98,7 +105,8 @@ enum Export {
 
     /// Makes a PNG of one page, at the pixel density the page's ink has in the PDF.
     @MainActor
-    static func png(fileName: String, pageSize: CGSize, content: PageContent) -> ExportFile {
+    static func png(fileName: String, content: PageContent) -> ExportFile {
+        let pageSize = content.size
         let paperScale = placement(of: pageSize, on: paperSize(for: pageSize)).scale
         let format = UIGraphicsImageRendererFormat()
         format.scale = paperScale * inkPixelsPerPoint
@@ -108,21 +116,22 @@ enum Export {
             renderer.pngData { context in
                 PageView.paper.setFill()
                 context.fill(CGRect(origin: .zero, size: pageSize))
-                draw(content, pageSize: pageSize, paperScale: paperScale, in: context.cgContext)
+                draw(content, paperScale: paperScale, in: context.cgContext)
             }
         }
         return ExportFile(name: fileName, contentType: .png, data: data)
     }
 
-    /// Draws a page in page coordinates: grid, photos, then ink. `paperScale` is page points
-    /// to PDF points, which sets the grid's line width and the ink's resolution.
+    /// Draws a page in page coordinates: ruling, photos, then ink. `paperScale` is page points
+    /// to PDF points, which sets the ruling's line width and the ink's resolution.
     @MainActor
-    private static func draw(_ content: PageContent, pageSize: CGSize, paperScale: CGFloat, in cg: CGContext) {
+    private static func draw(_ content: PageContent, paperScale: CGFloat, in cg: CGContext) {
+        let pageSize = content.size
         let bounds = CGRect(origin: .zero, size: pageSize)
         cg.saveGState()
         defer { cg.restoreGState() }
         cg.clip(to: bounds)
-        PageView.drawGrid(in: cg, size: pageSize, lineWidth: gridLineWidth / paperScale)
+        PageView.drawPaper(content.paper, in: cg, size: pageSize, lineWidth: gridLineWidth / paperScale)
         for photo in content.photos { photo.image.draw(in: photo.frame) }
         // Only the area with ink, so a nearly empty page doesn't carry a page-sized image.
         let inkBounds = content.drawing.bounds.intersection(bounds).integral
@@ -140,19 +149,20 @@ extension NotebookModel {
         let pages = pages
         let indices = wholeNotebook ? Array(pages.indices) : [currentPageIndex]
         let content = { (index: Int) throws -> Export.PageContent in
-            guard let content = self.contentForPage(pages[index]) else { throw Export.ExportError.unreadablePage }
-            return content
+            let page = pages[index]
+            guard let content = self.contentForPage(page) else { throw Export.ExportError.unreadablePage }
+            return Export.PageContent(drawing: content.drawing, photos: content.photos, size: page.size, paper: page.paper)
         }
-        let pageFileName = { (index: Int) in Export.fileName(for: self.name, pageNumber: index + 1, pageCount: pages.count) }
+        let pageFileName = { (index: Int) in Export.fileName(for: self.displayName, pageNumber: index + 1, pageCount: pages.count) }
         switch format {
         case .pdf:
-            let fileName = wholeNotebook ? Export.fileName(for: name) : pageFileName(currentPageIndex)
-            return [try Export.pdf(title: name, fileName: fileName, pageSize: currentPage.size,
+            let fileName = wholeNotebook ? Export.fileName(for: displayName) : pageFileName(currentPageIndex)
+            return [try Export.pdf(title: displayName, fileName: fileName,
                                    pageCount: indices.count) { try content(indices[$0]) }]
         case .png:
             return try indices.map { index in
                 try autoreleasepool {
-                    Export.png(fileName: pageFileName(index), pageSize: pages[index].size, content: try content(index))
+                    Export.png(fileName: pageFileName(index), content: try content(index))
                 }
             }
         }
