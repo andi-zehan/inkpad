@@ -5,7 +5,7 @@ import PencilKit
 @main
 enum NotebookModelHarness {
     @MainActor
-    static func main() throws {
+    static func main() async throws {
         let manager = FileManager.default
         let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? manager.removeItem(at: root) }
@@ -62,8 +62,8 @@ enum NotebookModelHarness {
         precondition(locked.currentPage.hasUnreadableDrawing && locked.close())
         try checkLibraryHistory(in: root)
         checkInterruptedPaging()
-        try checkPageWindow(in: root, image: image)
-        try checkStyles(in: root, image: image)
+        try await checkPageWindow(in: root, image: image)
+        try await checkStyles(in: root, image: image)
         print("PASS: unreadable page protection, failed close and retry, locked close, delayed photo imports")
     }
 
@@ -112,7 +112,7 @@ enum NotebookModelHarness {
     }
 
     @MainActor
-    static func checkPageWindow(in root: URL, image: UIImage) throws {
+    static func checkPageWindow(in root: URL, image: UIImage) async throws {
         let store = try NotebookStore.create(in: root, name: "Window", orientation: .portrait, created: Date())
         var manifest = try store.loadManifest()
         manifest.pages = (0..<40).map { _ in UUID() }
@@ -155,21 +155,36 @@ enum NotebookModelHarness {
         book.loadThumbnail(for: distant)
         precondition(book.thumbnails.image(for: distant.id) != nil && !distant.isCanvasLoaded)
         let base = Export.fileName(for: book.name)
-        let notebookPDF = try book.export(.pdf, wholeNotebook: true)
+        let notebookPDF = try await book.export(.pdf, wholeNotebook: true)
         precondition(notebookPDF.count == 1 && notebookPDF[0].name == base && notebookPDF[0].contentType == .pdf)
         precondition(CGPDFDocument(CGDataProvider(data: notebookPDF[0].data as CFData)!)?.numberOfPages == manifest.pages.count)
-        let pagePDF = try book.export(.pdf, wholeNotebook: false)
+        let pagePDF = try await book.export(.pdf, wholeNotebook: false)
         precondition(pagePDF.count == 1 && pagePDF[0].name == base + "-001" && pagePDF[0].fullName == base + "-001.pdf")
         precondition(CGPDFDocument(CGDataProvider(data: pagePDF[0].data as CFData)!)?.numberOfPages == 1)
-        let pagePNG = try book.export(.png, wholeNotebook: false)
+        let pagePNG = try await book.export(.png, wholeNotebook: false)
         precondition(pagePNG.count == 1 && pagePNG[0].fullName == base + "-001.png")
         let pixels = UIImage(data: pagePNG[0].data)!.cgImage!
         precondition(pixels.width == 1786 && pixels.height == 2526, "\(pixels.width) × \(pixels.height)")
-        let pagePNGs = try book.export(.png, wholeNotebook: true)
+        let pagePNGs = try await book.export(.png, wholeNotebook: true)
         precondition(pagePNGs.map(\.name) == (1...manifest.pages.count).map { base + String(format: "-%03d", $0) })
         precondition(pagePNGs.allSatisfy { $0.contentType == .png && UIImage(data: $0.data) != nil })
         precondition(Export.fileName(for: "A/B", pageNumber: 7, pageCount: 1200) == "A-B-0007")
-        print("PASS: export page and notebook as PDF and PNG, file names")
+        // Cancel before the second page can be emitted.
+        for format in [Export.Format.pdf, .png] {
+            let job = Task { @MainActor in
+                var emitted = 0
+                do {
+                    try await book.export(format, wholeNotebook: true, progress: { index, _ in
+                        if index == 2 { withUnsafeCurrentTask { $0?.cancel() } }
+                    }) { _ in emitted += 1 }
+                    preconditionFailure("Export ignored cancellation")
+                } catch is CancellationError {
+                    precondition(emitted == (format == .png ? 1 : 0))
+                }
+            }
+            try await job.value
+        }
+        print("PASS: export page and notebook as PDF and PNG, file names, cancellation")
         checkWindow(0)
 
         book.undoManager.groupsByEvent = false
@@ -275,7 +290,7 @@ enum NotebookModelHarness {
 
     /// Paper, orientation and cover: what is saved, what new pages get, undo, and old notebooks.
     @MainActor
-    static func checkStyles(in root: URL, image: UIImage) throws {
+    static func checkStyles(in root: URL, image: UIImage) async throws {
         // A notebook from before styles: squared, its own page size, no cover.
         let old = try NotebookStore.create(in: root, name: "Old", orientation: .landscape, created: Date())
         var oldManifest = try old.loadManifest()
@@ -294,7 +309,15 @@ enum NotebookModelHarness {
         let store = try NotebookStore.create(in: root, name: "", orientation: .landscape, created: created,
                                              style: PageStyle(paper: .blank, orientation: .portrait))
         let book = NotebookModel(store: store)
-        precondition(book.displayName == created.formatted(date: .abbreviated, time: .shortened))
+        let other = try NotebookStore.create(in: root, name: "", orientation: .portrait, created: created)
+        let otherBook = NotebookModel(store: other)
+        precondition(book.displayName != otherBook.displayName)
+        precondition(Export.fileName(for: book.displayName) != Export.fileName(for: otherBook.displayName))
+        let destination = otherBook.currentPage.importID
+        otherBook.selectOrientation(.landscape)
+        otherBook.addPhoto(image, toPageID: destination)
+        precondition(otherBook.currentPage.photos.count == 1)
+        precondition(otherBook.close())
         precondition(Export.fileName(for: book.displayName) != "Notebook")
         let first = book.currentPage
         precondition(first.paper == .blank && first.size == PageSize.a4Portrait)
@@ -304,6 +327,16 @@ enum NotebookModelHarness {
             body()
             book.undoManager.endUndoGrouping()
         }
+
+        // A failed manifest update leaves the original page, default and history intact.
+        let backup = root.appendingPathComponent("style-backup.json")
+        try FileManager.default.moveItem(at: store.manifestURL, to: backup)
+        book.selectPaper(.dotted)
+        book.selectOrientation(.landscape)
+        precondition(book.errorMessage != nil && book.currentPage === first)
+        precondition(first.paper == .blank && book.newPageStyle == first.style && !book.undoManager.canUndo)
+        try FileManager.default.moveItem(at: backup, to: store.manifestURL)
+        book.errorMessage = nil
 
         // Paper: this page and pages added later; pages already there keep theirs.
         step { book.addPage() }
@@ -330,6 +363,13 @@ enum NotebookModelHarness {
         step { book.selectOrientation(.landscape) }
         let turned = book.currentPage
         precondition(turned !== first && turned.size == PageSize.a4(.landscape) && turned.paper == .lined)
+        book.showPage(1)
+        precondition(book.currentPage.style != book.newPageStyle)
+        step { book.useCurrentStyleForNewPages() }
+        precondition(book.newPageStyle == second.style)
+        book.undoManager.undo()
+        precondition(book.newPageStyle == turned.style)
+        book.showPage(0)
         let afterTurn = try saved()
         precondition(afterTurn.pages[0] == turned.id && afterTurn.size(of: turned.id) == PageSize.a4(.landscape))
         book.undoManager.undo()
@@ -344,7 +384,7 @@ enum NotebookModelHarness {
         precondition(book.currentPage.size == PageSize.a4Portrait && book.currentPage.paper == .lined, "a copy keeps its page's style")
 
         // Export follows each page's orientation.
-        let pdf = try book.export(.pdf, wholeNotebook: true)
+        let pdf = try await book.export(.pdf, wholeNotebook: true)
         let document = CGPDFDocument(CGDataProvider(data: pdf[0].data as CFData)!)!
         let boxes = (1...document.numberOfPages).map { document.page(at: $0)!.getBoxRect(.mediaBox).size }
         precondition(boxes.map { $0.width > $0.height } == book.pages.map { $0.size.width > $0.size.height })
@@ -371,5 +411,13 @@ enum NotebookModelHarness {
         // Untitled quick notes never clash with each other.
         precondition(!LibraryNames.isTaken("", among: ["", "A"]) && LibraryNames.unique("", among: [""]) == "")
         print("PASS: paper, orientation and cover per page and for new pages, undo, export, old notebooks, quick notes")
+    }
+}
+
+private extension NotebookModel {
+    func export(_ format: Export.Format, wholeNotebook: Bool) async throws -> [ExportFile] {
+        var files: [ExportFile] = []
+        try await export(format, wholeNotebook: wholeNotebook, progress: { _, _ in }) { files.append($0) }
+        return files
     }
 }

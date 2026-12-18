@@ -49,11 +49,11 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
     /// One snapshot history for page edits and page operations across the notebook.
     let undoManager = UndoManager()
     let thumbnails = PageThumbnails()
-    /// The name from notebook.json. Renaming happens in the library, while the notebook is closed.
-    private(set) var name = ""
+    private(set) var notebookID = UUID()
+    @Published private(set) var name = ""
     private(set) var created = Date()
     /// The name, or for an untitled quick note when it was created.
-    var displayName: String { LibraryNames.display(name, created: created) }
+    var displayName: String { LibraryNames.display(name, created: created, id: notebookID) }
     /// Nil when the notebook could not be opened; then nothing is ever saved over it.
     private var store: NotebookStore?
     private var isClosed = false
@@ -86,6 +86,7 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
                 try store.saveManifest(manifest)
             }
             self.store = store
+            notebookID = manifest.id
             name = manifest.name
             created = manifest.created
             cover = manifest.cover
@@ -313,9 +314,9 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
 
     /// A new page for this notebook, with content loaded before it starts reporting edits.
     /// It gets the paper and orientation last chosen, unless `style` says otherwise.
-    private func makePage(style: PageStyle? = nil, loading content: (PageModel) -> Void = { _ in }) -> PageModel {
+    private func makePage(importID: UUID? = nil, style: PageStyle? = nil, loading content: (PageModel) -> Void = { _ in }) -> PageModel {
         let style = style ?? newPageStyle
-        let page = PageModel(size: style.size, paper: style.paper, undoManager: undoManager)
+        let page = PageModel(importID: importID, size: style.size, paper: style.paper, undoManager: undoManager)
         attach(page)
         content(page)
         page.activate()
@@ -399,20 +400,25 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
     /// Gives the page on screen this paper, and every page added from now on.
     func selectPaper(_ paper: PaperStyle) {
         guard store != nil, !currentPage.hasUnreadableDrawing else { return }
-        setPaper(paper, of: currentPage)
-        setNewPageStyle(PageStyle(paper: paper, orientation: newPageStyle.orientation))
+        applyStyle(to: currentPage, paper: paper,
+                   defaults: PageStyle(paper: paper, orientation: newPageStyle.orientation))
     }
 
-    /// Turns every page added from now on, and the page on screen if it is still empty.
     func selectOrientation(_ orientation: PageOrientation) {
         guard store != nil, !currentPage.hasUnreadableDrawing else { return }
-        setNewPageStyle(PageStyle(paper: newPageStyle.paper, orientation: orientation))
         let page = currentPage
-        if page.style.orientation != orientation, canChangeCurrentPageOrientation {
-            let turned = makePage(style: PageStyle(paper: page.paper, orientation: orientation))
-            replace(page, with: turned)
-        }
+        let turn = page.style.orientation != orientation && canChangeCurrentPageOrientation
+        let turned = turn ? makePage(importID: page.importID, style: PageStyle(paper: page.paper, orientation: orientation)) : nil
+        applyStyle(to: page, replacingWith: turned, paper: page.paper,
+                   defaults: PageStyle(paper: newPageStyle.paper, orientation: orientation))
     }
+
+    func useCurrentStyleForNewPages() {
+        applyStyle(to: currentPage, paper: currentPage.paper, defaults: currentPage.style)
+    }
+
+    /// The library owns name validation, persistence and rename history.
+    func didRename(to title: String) { name = title }
 
     /// Sets the cover colour; nil makes the notebook a quick note.
     func selectCover(_ cover: CoverColor?) {
@@ -424,48 +430,47 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
         updateUndoStateSoon()
     }
 
-    private func setPaper(_ paper: PaperStyle, of page: PageModel) {
-        guard page.paper != paper, pages.contains(where: { $0 === page }) else { return }
-        let old = page.paper
-        var style = page.style
-        style.paper = paper
-        guard saveManifest("The paper could not be changed.", { $0.setPages($0.pages, styles: [page.id: style]) }) else { return }
-        undoManager.registerUndo(withTarget: self) { notebook in notebook.setPaper(old, of: page) }
-        page.paper = paper
-        pagesChangedByStep?.insert(page.id)
-        if let store, !dirtyPages.contains(page.id) { refreshThumbnail(page, in: store) }
-        else if let content = contentForPage(page) {
-            thumbnails.set(PageThumbnails.render(pageSize: page.size, paper: paper, drawing: content.drawing, photos: content.photos), for: page.id)
+    /// One manifest write and one undo registration for the page and its defaults.
+    private func applyStyle(to page: PageModel, replacingWith replacement: PageModel? = nil,
+                            paper: PaperStyle, defaults: PageStyle) {
+        guard let index = pages.firstIndex(where: { $0 === page }),
+              replacement != nil || page.paper != paper || defaults != newPageStyle else { return }
+        let oldPaper = page.paper
+        let oldDefaults = newPageStyle
+        let target = replacement ?? page
+        guard saveManifest("The style could not be saved.", { manifest in
+            manifest.newPageStyle = defaults
+            if replacement != nil {
+                manifest.pages[index] = target.id
+                manifest.pageStyles?[page.id.uuidString] = nil
+            }
+            if replacement != nil || oldPaper != paper {
+                if manifest.pageStyles == nil { manifest.pageStyles = [:] }
+                manifest.pageStyles?[target.id.uuidString] = PageStyle(paper: paper, orientation: target.style.orientation)
+            }
+        }) else { return }
+        undoManager.registerUndo(withTarget: self) { book in
+            book.applyStyle(to: target, replacingWith: replacement == nil ? nil : page,
+                            paper: oldPaper, defaults: oldDefaults)
         }
-        updateUndoStateSoon()
-    }
-
-    private func setNewPageStyle(_ style: PageStyle) {
-        guard style != newPageStyle else { return }
-        let old = newPageStyle
-        guard saveManifest("The paper could not be changed.", { $0.newPageStyle = style }) else { return }
-        undoManager.registerUndo(withTarget: self) { notebook in notebook.setNewPageStyle(old) }
-        newPageStyle = style
-    }
-
-    /// Swaps an empty page for another in the same place, to turn it. Undo swaps it back.
-    private func replace(_ old: PageModel, with new: PageModel) {
-        guard let index = pages.firstIndex(where: { $0 === old }) else { return }
-        var order = pages.map(\.id)
-        order[index] = new.id
-        guard saveOrder(order, styles: [new.id: new.style]) else { return }
-        undoManager.registerUndo(withTarget: self) { notebook in notebook.replace(new, with: old) }
-        let shown = currentPage
-        old.clearSelection()
-        old.evict()
-        new.activate()
-        pages[index] = new
-        dirtyPages.remove(old.id)
-        thumbnails.remove(old.id)
-        try? store?.deletePage(old.id)
-        pagesChangedByStep?.insert(new.id)
-        if shown === old { currentPageIndex = index }
-        maintainLivePages()
+        newPageStyle = defaults
+        if let replacement {
+            page.clearSelection()
+            page.evict()
+            replacement.activate()
+            pages[index] = replacement
+            dirtyPages.remove(page.id)
+            thumbnails.remove(page.id)
+            try? store?.deletePage(page.id)
+            maintainLivePages()
+        } else if oldPaper != paper {
+            page.paper = paper
+            if let store, !dirtyPages.contains(page.id) { refreshThumbnail(page, in: store) }
+            else if let content = contentForPage(page) {
+                thumbnails.set(PageThumbnails.render(pageSize: page.size, paper: paper, drawing: content.drawing, photos: content.photos), for: page.id)
+            }
+        }
+        pagesChangedByStep?.insert(target.id)
         updateUndoStateSoon()
     }
 
@@ -490,7 +495,7 @@ final class NotebookModel: NSObject, ObservableObject, UIPencilInteractionDelega
     /// A removed page or closed notebook must not receive a late result.
     func addPhoto(_ image: UIImage, toPageID pageID: UUID) {
         guard !isClosed, store != nil,
-              let page = pages.first(where: { $0.id == pageID }),
+              let page = pages.first(where: { $0.importID == pageID || $0.id == pageID }),
               !page.hasUnreadableDrawing else { return }
         _ = page.canvas
         guard !page.hasUnreadableDrawing else { return }

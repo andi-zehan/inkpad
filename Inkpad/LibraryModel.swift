@@ -113,7 +113,7 @@ final class LibraryModel: ObservableObject {
     }
 
     /// The stored name: empty for an untitled quick note. Name clashes are checked on this.
-    private func storedName(of item: LibraryItem) -> String {
+    func storedName(of item: LibraryItem) -> String {
         if case .notebook(let id) = item { return summaries[id]?.name ?? "" }
         return name(of: item)
     }
@@ -206,6 +206,12 @@ final class LibraryModel: ObservableObject {
         }
         if done, let created {
             record(.created(created, name: summaries[created]?.displayName ?? name))
+            if let cover {
+                let preferences = UserDefaults.standard
+                preferences.set(cover.rawValue, forKey: "NewNotebookCover")
+                preferences.set(style.orientation.rawValue, forKey: "NewNotebookOrientation")
+                preferences.set(style.paper.rawValue, forKey: "NewNotebookPaper")
+            }
             open(created)
         }
     }
@@ -338,6 +344,7 @@ final class LibraryModel: ObservableObject {
                 switch item {
                 case .notebook(let id):
                     try store.notebookStore(id).rename(to: name)
+                    if id == openNotebookID { openNotebook?.didRename(to: name) }
                     refreshSummary(id)
                 case .folder(let folder):
                     try store.renameFolder(folder.id, to: name, library: &manifest)

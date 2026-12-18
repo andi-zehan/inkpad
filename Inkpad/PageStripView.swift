@@ -177,7 +177,7 @@ final class PageStripView: UIView, UIScrollViewDelegate {
         resetZoom(except: nil)
         refreshLivePages()
         pageDidChange()
-        guard window != nil else {
+        guard window != nil, !UIAccessibility.isReduceMotionEnabled else {
             pager.contentOffset = CGPoint(x: CGFloat(index) * slotStride, y: 0)
             slot.alpha = 1
             finishAddSlide()

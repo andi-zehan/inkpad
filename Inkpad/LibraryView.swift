@@ -160,10 +160,10 @@ private struct FolderView: View {
         .alert(renaming.map { if case .folder = $0 { "Rename Folder" } else { "Rename Notebook" } } ?? "",
                isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
                presenting: renaming) { item in
-            TextField("Name", text: $nameText)
+            TextField(library.name(of: item), text: $nameText)
             Button("Cancel", role: .cancel) {}
             Button("Rename") { library.rename(item, to: nameText) }
-                .disabled(renameClash(item) != nil)
+                .disabled(nameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || renameClash(item) != nil)
         } message: { item in
             if let clash = renameClash(item) { Text(clash) }
         }
@@ -181,7 +181,12 @@ private struct FolderView: View {
             case .notebook(let id):
                 Button { library.open(id) } label: {
                     NotebookTile(summary: library.summaries[id], cover: covers.image(for: id),
-                                 detail: library.summaries[id].map { $0.modified.formatted(date: .abbreviated, time: .shortened) })
+                                 detail: library.summaries[id].map { summary in
+                                     if summary.name.isEmpty || Calendar.current.isDate(summary.modified, equalTo: summary.created, toGranularity: .minute) {
+                                         return summary.pageCount == 1 ? "1 page" : "\(summary.pageCount) pages"
+                                     }
+                                     return summary.modified.formatted(date: .abbreviated, time: .shortened)
+                                 })
                 }
                 .onAppear { library.loadCover(id) }
                 .accessibilityIdentifier("notebook")
@@ -195,7 +200,7 @@ private struct FolderView: View {
         .buttonStyle(.plain)
         .contextMenu {
             Button("Rename", systemImage: "pencil") {
-                nameText = library.name(of: item)
+                nameText = library.storedName(of: item)
                 renaming = item
             }
             .disabled(item.isUnreadableNotebook(in: library))
@@ -366,7 +371,7 @@ private struct NotebookTile: View {
     private var title: String { summary?.displayName ?? "Unreadable Notebook" }
 
     private var aspect: CGFloat {
-        guard let size = summary?.pageSize, size.height > 0 else { return PageSize.a4Portrait.width / PageSize.a4Portrait.height }
+        guard summary?.cover == nil, let size = summary?.pageSize, size.height > 0 else { return PageSize.a4Portrait.width / PageSize.a4Portrait.height }
         return size.width / size.height
     }
 
@@ -375,7 +380,7 @@ private struct NotebookTile: View {
         let shape = RoundedRectangle(cornerRadius: 6)
         Group {
             if let color = summary?.cover {
-                NotebookCoverView(color: color, title: title)
+                NotebookCoverView(color: color, title: summary?.name.isEmpty == true ? "Quick Note" : title)
             } else if let cover {
                 Image(uiImage: cover).resizable().interpolation(.high)
             } else {
@@ -496,14 +501,14 @@ private struct NewFolderSheet: View {
     }
 }
 
-/// Name and page orientation for a new notebook. The orientation is fixed after this.
+/// Draft choices are remembered only after successful creation.
 private struct NewNotebookSheet: View {
     @State var name: String
     let isTaken: (String) -> Bool
     let onCreate: (String, CoverColor, PageStyle) -> Void
-    @AppStorage("NewNotebookOrientation") private var orientation: PageOrientation = .portrait
-    @AppStorage("NewNotebookCover") private var cover: CoverColor = .navy
-    @AppStorage("NewNotebookPaper") private var paper: PaperStyle = .squared
+    @State private var orientation = PageOrientation(rawValue: UserDefaults.standard.string(forKey: "NewNotebookOrientation") ?? "") ?? .portrait
+    @State private var cover = CoverColor(rawValue: UserDefaults.standard.string(forKey: "NewNotebookCover") ?? "") ?? .navy
+    @State private var paper = PaperStyle(rawValue: UserDefaults.standard.string(forKey: "NewNotebookPaper") ?? "") ?? .squared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -520,8 +525,21 @@ private struct NewNotebookSheet: View {
                             .foregroundStyle(.red)
                     }
                 }
+                Section("A4 orientation") {
+                    HStack {
+                        ForEach([PageOrientation.portrait, .landscape], id: \.self) { value in
+                            Button { orientation = value } label: {
+                                Label(value.title, systemImage: value == .portrait ? "rectangle.portrait" : "rectangle")
+                                    .frame(maxWidth: .infinity, minHeight: 36)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(orientation == value ? Color.accentColor : .secondary)
+                            .accessibilityAddTraits(orientation == value ? .isSelected : [])
+                        }
+                    }
+                }
                 Section("Cover") {
-                    HStack(spacing: 12) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 66), spacing: 8)], spacing: 12) {
                         ForEach(CoverColor.allCases, id: \.self) { color in
                             choice(cover == color, title: color.title, label: "\(color.title) cover") { cover = color } preview: {
                                 NotebookCoverView(color: color, title: nil).frame(width: 48, height: 64)
@@ -531,28 +549,14 @@ private struct NewNotebookSheet: View {
                     .padding(.vertical, 6)
                 }
                 Section("Paper") {
-                    HStack(spacing: 12) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 98), spacing: 8)], spacing: 12) {
                         ForEach(PaperStyle.allCases, id: \.self) { style in
                             choice(paper == style, title: style.title, label: "\(style.title) paper") { paper = style } preview: {
-                                PaperPreview(paper: style, orientation: orientation).frame(height: 72)
+                                PaperPreview(paper: style, orientation: orientation).frame(height: 58)
                             }
                         }
                     }
                     .padding(.vertical, 6)
-                }
-                Section {
-                    HStack(spacing: 16) {
-                        ForEach([PageOrientation.portrait, .landscape], id: \.self) { value in
-                            choice(orientation == value, title: value.title, label: value.title) { orientation = value } preview: {
-                                PaperPreview(paper: paper, orientation: value).frame(height: 90)
-                            }
-                        }
-                    }
-                    .padding(.vertical, 8)
-                } header: {
-                    Text("Pages")
-                } footer: {
-                    Text("A4. Paper and orientation can be changed in the notebook, for the page you’re on and the pages you add after it.")
                 }
             }
             .navigationTitle("New Notebook")
