@@ -70,6 +70,9 @@ private struct NotebookEditorView: View {
                 .padding(.horizontal, 8)
                 .padding(.top, 8)
         }
+        #if DEBUG
+        .overlay(alignment: .bottomLeading) { ShareLabResults() }
+        #endif
         .alert("Inkpad", isPresented: Binding(
             get: { notebook.errorMessage != nil },
             set: { if !$0 { notebook.errorMessage = nil } }
@@ -350,6 +353,9 @@ private struct NotebookEditorView: View {
                         .disabled(!(exportWholeNotebook ? notebook.canExport : notebook.canExportCurrentPage))
                         .accessibilityIdentifier("exportConfirm")
                         .padding(.trailing, 2)
+                    #if DEBUG
+                    ShareLabButtons(notebook: notebook, format: exportFormat, wholeNotebook: exportWholeNotebook)
+                    #endif
                 }
             case .clearPage:
                 VStack(spacing: 8) {
