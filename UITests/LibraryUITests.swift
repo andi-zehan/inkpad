@@ -60,6 +60,50 @@ final class LibraryUITests: XCTestCase {
         app.buttons.matching(identifier: "deletedItem").matching(NSPredicate(format: "label == %@", name)).firstMatch
     }
 
+    /// A quick note opens straight away on blank paper; its style and cover change inside it.
+    /// A notebook gets its cover and paper when it's created.
+    func testQuickNoteAndNotebookStyles() {
+        app.navigationBars.buttons["Quick Note"].tap()
+        XCTAssertTrue(app.otherElements["pageStrip"].waitForExistence(timeout: 5), "the quick note opens")
+        app.buttons["styleOptions"].tap()
+        let blank = app.buttons["Blank paper"]
+        XCTAssertTrue(blank.waitForExistence(timeout: 3))
+        XCTAssertTrue(blank.isSelected, "quick notes start blank")
+        XCTAssertTrue(app.buttons["No cover"].isSelected, "quick notes have no cover")
+        app.buttons["Lined paper"].tap()
+        XCTAssertTrue(app.buttons["Lined paper"].isSelected)
+        app.buttons["Navy cover"].tap()
+        XCTAssertTrue(app.buttons["Navy cover"].isSelected)
+        add(XCTAttachment(screenshot: app.screenshot()).named("quick-note-style"))
+        // Undo closes the strip, like any other undo.
+        app.buttons["Undo"].tap()
+        app.buttons["styleOptions"].tap()
+        XCTAssertTrue(app.buttons["No cover"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["No cover"].isSelected, "the cover change is undone")
+        XCTAssertTrue(app.buttons["Lined paper"].isSelected, "only the cover change is undone")
+        app.buttons["Navy cover"].tap()
+        app.showLibrary()
+        add(XCTAttachment(screenshot: app.screenshot()).named("library-with-cover"))
+
+        let name = "Covered \(String(UUID().uuidString.prefix(4)))"
+        app.navigationBars.buttons["New Notebook"].tap()
+        let nameField = app.textFields["notebookName"]
+        XCTAssertTrue(nameField.waitForExistence(timeout: 3))
+        replaceText(in: nameField, with: name)
+        app.buttons["Burgundy cover"].tap()
+        app.buttons["Dotted paper"].tap()
+        add(XCTAttachment(screenshot: app.screenshot()).named("new-notebook-cover-paper"))
+        app.buttons["Create"].tap()
+        XCTAssertTrue(app.otherElements["pageStrip"].waitForExistence(timeout: 5))
+        app.buttons["styleOptions"].tap()
+        XCTAssertTrue(app.buttons["Dotted paper"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Dotted paper"].isSelected)
+        XCTAssertTrue(app.buttons["Burgundy cover"].isSelected)
+        add(XCTAttachment(screenshot: app.screenshot()).named("dotted-notebook"))
+        app.showLibrary()
+        XCTAssertTrue(notebook(name).waitForExistence(timeout: 3))
+    }
+
     func testCreateRenameMoveAndDelete() {
         let tag = String(UUID().uuidString.prefix(4))
         let folderName = "Folder \(tag)", notebookName = "Notes \(tag)", renamed = "Renamed \(tag)"

@@ -122,10 +122,14 @@ private struct FolderView: View {
                 ContentUnavailableView {
                     Label(folderID == nil ? "No Notebooks" : "Empty Folder", systemImage: "book.closed")
                 } description: {
-                    Text("Create a notebook to start writing.")
+                    Text("Create a notebook, or jot something down in a quick note.")
                 } actions: {
-                    Button("New Notebook") { showsNewNotebook = true }
-                        .buttonStyle(.borderedProminent)
+                    HStack {
+                        Button("Quick Note") { library.createQuickNote(in: folderID) }
+                            .buttonStyle(.bordered)
+                        Button("New Notebook") { showsNewNotebook = true }
+                            .buttonStyle(.borderedProminent)
+                    }
                 }
             }
         }
@@ -135,14 +139,15 @@ private struct FolderView: View {
                 ToolbarItemGroup(placement: .primaryAction) {
                     UndoRedoButtons(library: library)
                     Button("New Folder", systemImage: "folder.badge.plus") { showsNewFolder = true }
+                    Button("Quick Note", systemImage: "square.and.pencil") { library.createQuickNote(in: folderID) }
                     Button("New Notebook", systemImage: "plus") { showsNewNotebook = true }
                 }
             }
         }
         .sheet(isPresented: $showsNewNotebook) {
             NewNotebookSheet(name: library.newNotebookName(in: folderID),
-                             isTaken: { library.isNameTaken($0, kind: .notebook, in: folderID) }) { name, orientation in
-                library.createNotebook(name: name, orientation: orientation, in: folderID)
+                             isTaken: { library.isNameTaken($0, kind: .notebook, in: folderID) }) { name, cover, style in
+                library.createNotebook(name: name, cover: cover, style: style, in: folderID)
             }
         }
         .sheet(isPresented: $showsNewFolder) {
@@ -341,7 +346,7 @@ private struct NotebookTile: View {
             coverView
                 .frame(maxWidth: .infinity, minHeight: coverHeight, maxHeight: coverHeight, alignment: .bottom)
                 .padding(.bottom, 4)
-            Text(summary?.name ?? "Unreadable Notebook")
+            Text(title)
                 .font(.subheadline.weight(.medium))
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
@@ -353,10 +358,12 @@ private struct NotebookTile: View {
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(summary?.name ?? "Unreadable Notebook")
+        .accessibilityLabel(title)
         .accessibilityValue(detail ?? "")
         .accessibilityAddTraits(.isButton)
     }
+
+    private var title: String { summary?.displayName ?? "Unreadable Notebook" }
 
     private var aspect: CGFloat {
         guard let size = summary?.pageSize, size.height > 0 else { return PageSize.a4Portrait.width / PageSize.a4Portrait.height }
@@ -367,7 +374,9 @@ private struct NotebookTile: View {
     private var coverView: some View {
         let shape = RoundedRectangle(cornerRadius: 6)
         Group {
-            if let cover {
+            if let color = summary?.cover {
+                NotebookCoverView(color: color, title: title)
+            } else if let cover {
                 Image(uiImage: cover).resizable().interpolation(.high)
             } else {
                 Color(uiColor: PageView.paper)
@@ -491,8 +500,10 @@ private struct NewFolderSheet: View {
 private struct NewNotebookSheet: View {
     @State var name: String
     let isTaken: (String) -> Bool
-    let onCreate: (String, PageOrientation) -> Void
+    let onCreate: (String, CoverColor, PageStyle) -> Void
     @AppStorage("NewNotebookOrientation") private var orientation: PageOrientation = .portrait
+    @AppStorage("NewNotebookCover") private var cover: CoverColor = .navy
+    @AppStorage("NewNotebookPaper") private var paper: PaperStyle = .squared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -509,16 +520,39 @@ private struct NewNotebookSheet: View {
                             .foregroundStyle(.red)
                     }
                 }
+                Section("Cover") {
+                    HStack(spacing: 12) {
+                        ForEach(CoverColor.allCases, id: \.self) { color in
+                            choice(cover == color, title: color.title, label: "\(color.title) cover") { cover = color } preview: {
+                                NotebookCoverView(color: color, title: nil).frame(width: 48, height: 64)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 6)
+                }
+                Section("Paper") {
+                    HStack(spacing: 12) {
+                        ForEach(PaperStyle.allCases, id: \.self) { style in
+                            choice(paper == style, title: style.title, label: "\(style.title) paper") { paper = style } preview: {
+                                PaperPreview(paper: style, orientation: orientation).frame(height: 72)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 6)
+                }
                 Section {
                     HStack(spacing: 16) {
-                        option(.portrait, "Portrait")
-                        option(.landscape, "Landscape")
+                        ForEach([PageOrientation.portrait, .landscape], id: \.self) { value in
+                            choice(orientation == value, title: value.title, label: value.title) { orientation = value } preview: {
+                                PaperPreview(paper: paper, orientation: value).frame(height: 90)
+                            }
+                        }
                     }
                     .padding(.vertical, 8)
                 } header: {
                     Text("Pages")
                 } footer: {
-                    Text("A4. The orientation can’t be changed later.")
+                    Text("A4. Paper and orientation can be changed in the notebook, for the page you’re on and the pages you add after it.")
                 }
             }
             .navigationTitle("New Notebook")
@@ -528,35 +562,147 @@ private struct NewNotebookSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Create") {
                         dismiss()
-                        onCreate(name, orientation)
+                        onCreate(name, cover, PageStyle(paper: paper, orientation: orientation))
                     }
                     .disabled(isTaken(name))
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
     }
 
-    private func option(_ value: PageOrientation, _ title: String) -> some View {
-        let selected = orientation == value
-        let size = PageSize.a4(value)
-        return Button { orientation = value } label: {
+    private func choice<Preview: View>(_ selected: Bool, title: String, label: String, action: @escaping () -> Void,
+                                       @ViewBuilder preview: () -> Preview) -> some View {
+        Button(action: action) {
             VStack(spacing: 8) {
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(Color(uiColor: PageView.paper))
-                    .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(selected ? Color.accentColor : .secondary.opacity(0.4), lineWidth: selected ? 3 : 1) }
-                    .aspectRatio(size.width / size.height, contentMode: .fit)
-                    .frame(height: 90)
+                preview()
+                    .padding(4)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 3)
+                    }
                 Text(title)
-                    .font(.subheadline.weight(selected ? .semibold : .regular))
+                    .font(.caption.weight(selected ? .semibold : .regular))
                     .foregroundStyle(selected ? Color.accentColor : .primary)
+                    .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(title)
+        .accessibilityLabel(label)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+// MARK: - Covers and paper
+
+extension CoverColor {
+    var title: String {
+        switch self {
+        case .charcoal: "Charcoal"
+        case .navy: "Navy"
+        case .forest: "Forest"
+        case .burgundy: "Burgundy"
+        case .ochre: "Ochre"
+        case .sand: "Sand"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .charcoal: Color(red: 0.22, green: 0.23, blue: 0.26)
+        case .navy: Color(red: 0.14, green: 0.23, blue: 0.42)
+        case .forest: Color(red: 0.17, green: 0.37, blue: 0.28)
+        case .burgundy: Color(red: 0.50, green: 0.16, blue: 0.21)
+        case .ochre: Color(red: 0.80, green: 0.56, blue: 0.20)
+        case .sand: Color(red: 0.80, green: 0.73, blue: 0.60)
+        }
+    }
+}
+
+extension PaperStyle {
+    var title: String {
+        switch self {
+        case .squared: "Squared"
+        case .lined: "Lined"
+        case .dotted: "Dotted"
+        case .blank: "Blank"
+        }
+    }
+}
+
+extension PageOrientation {
+    var title: String { self == .portrait ? "Portrait" : "Landscape" }
+}
+
+/// A notebook's front cover: cloth in its colour, a darker spine and a paper label with the
+/// title. Without a title (a colour choice), just the label.
+struct NotebookCoverView: View {
+    let color: CoverColor
+    let title: String?
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let spine = width * 0.09
+            ZStack(alignment: .topLeading) {
+                color.color
+                LinearGradient(colors: [.white.opacity(0.10), .clear, .black.opacity(0.10)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                Rectangle()
+                    .fill(.black.opacity(0.22))
+                    .frame(width: spine)
+                Rectangle()
+                    .fill(.white.opacity(0.18))
+                    .frame(width: max(1, width * 0.006))
+                    .offset(x: spine)
+                RoundedRectangle(cornerRadius: width * 0.03)
+                    .fill(Color(red: 0.97, green: 0.95, blue: 0.89))
+                    .overlay {
+                        if let title {
+                            Text(title)
+                                .font(.system(size: max(8, width * 0.075), weight: .semibold, design: .serif))
+                                .foregroundStyle(Color(red: 0.20, green: 0.20, blue: 0.22))
+                                .multilineTextAlignment(.center)
+                                .lineLimit(3)
+                                .minimumScaleFactor(0.6)
+                                .padding(.horizontal, width * 0.04)
+                        }
+                    }
+                    .frame(width: (width - spine) * 0.66, height: geometry.size.height * 0.2)
+                    .offset(x: spine + (width - spine) * 0.17, y: geometry.size.height * 0.16)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.black.opacity(0.12), lineWidth: 1) }
+    }
+}
+
+/// A small page showing a paper's ruling, drawn coarser than the real page so it reads at
+/// this size.
+struct PaperPreview: View {
+    let paper: PaperStyle
+    let orientation: PageOrientation
+
+    var body: some View {
+        let page = PageSize.a4(orientation)
+        // As if the page were a quarter as wide: four times the spacing, relative to the page.
+        let drawn = CGSize(width: page.width / 4, height: page.height / 4)
+        Canvas { context, size in
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(uiColor: PageView.paper)))
+            let scale = size.width / drawn.width
+            let path = Path(PageView.paperPath(paper, size: drawn, dotRadius: 1 / scale))
+                .applying(CGAffineTransform(scaleX: scale, y: scale))
+            if paper == .dotted {
+                context.fill(path, with: .color(Color(uiColor: PageView.dotColor)))
+            } else {
+                context.stroke(path, with: .color(Color(uiColor: PageView.gridColor.withAlphaComponent(0.55))), lineWidth: 0.75)
+            }
+        }
+        .aspectRatio(page.width / page.height, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: 3))
+        .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(.black.opacity(0.15), lineWidth: 1) }
     }
 }
 

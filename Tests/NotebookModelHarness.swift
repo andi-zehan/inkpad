@@ -63,6 +63,7 @@ enum NotebookModelHarness {
         try checkLibraryHistory(in: root)
         checkInterruptedPaging()
         try checkPageWindow(in: root, image: image)
+        try checkStyles(in: root, image: image)
         print("PASS: unreadable page protection, failed close and retry, locked close, delayed photo imports")
     }
 
@@ -270,5 +271,105 @@ enum NotebookModelHarness {
             precondition(shown == 0 && pager.contentOffset.x == 0 && strip.currentIndex == 0)
         }
         print("PASS: Pencil and palm cancellation callbacks restore the original page after crossing halfway")
+    }
+
+    /// Paper, orientation and cover: what is saved, what new pages get, undo, and old notebooks.
+    @MainActor
+    static func checkStyles(in root: URL, image: UIImage) throws {
+        // A notebook from before styles: squared, its own page size, no cover.
+        let old = try NotebookStore.create(in: root, name: "Old", orientation: .landscape, created: Date())
+        var oldManifest = try old.loadManifest()
+        precondition(oldManifest.cover == nil && oldManifest.pageStyles == nil && oldManifest.newPageStyle == nil)
+        let json = try String(contentsOf: old.manifestURL, encoding: .utf8)
+        precondition(!json.contains("pageStyles") && !json.contains("cover"), "old notebooks are written without the new keys")
+        let oldBook = NotebookModel(store: old)
+        precondition(oldBook.currentPage.paper == .squared && oldBook.currentPage.size == PageSize.a4(.landscape))
+        precondition(oldBook.cover == nil && oldBook.newPageStyle == PageStyle(paper: .squared, orientation: .landscape))
+        precondition(oldBook.close())
+        oldManifest = try old.loadManifest()
+        precondition(oldManifest.pageStyles == nil, "opening and closing changes nothing")
+
+        // A quick note: untitled, blank portrait pages.
+        let created = Date(timeIntervalSince1970: 1_800_000_000)
+        let store = try NotebookStore.create(in: root, name: "", orientation: .landscape, created: created,
+                                             style: PageStyle(paper: .blank, orientation: .portrait))
+        let book = NotebookModel(store: store)
+        precondition(book.displayName == created.formatted(date: .abbreviated, time: .shortened))
+        precondition(Export.fileName(for: book.displayName) != "Notebook")
+        let first = book.currentPage
+        precondition(first.paper == .blank && first.size == PageSize.a4Portrait)
+        book.undoManager.groupsByEvent = false
+        func step(_ body: () -> Void) {
+            book.undoManager.beginUndoGrouping()
+            body()
+            book.undoManager.endUndoGrouping()
+        }
+
+        // Paper: this page and pages added later; pages already there keep theirs.
+        step { book.addPage() }
+        let second = book.currentPage
+        book.showPage(0)
+        step { book.selectPaper(.lined) }
+        precondition(first.paper == .lined && second.paper == .blank && book.newPageStyle.paper == .lined)
+        func saved() throws -> NotebookManifest { try store.loadManifest() }
+        do { let ok = try saved().style(of: first.id).paper == .lined; precondition(ok) }
+        step { book.addPage() }
+        let third = book.currentPage
+        precondition(third.paper == .lined)
+        do { let ok = try saved().style(of: third.id).paper == .lined; precondition(ok) }
+        book.undoManager.undo()                     // the added page
+        book.undoManager.undo()                     // the paper
+        precondition(first.paper == .blank && book.newPageStyle.paper == .blank)
+        do { let ok = try saved().style(of: first.id).paper == .blank; precondition(ok) }
+        book.undoManager.redo()
+        precondition(first.paper == .lined && book.newPageStyle.paper == .lined)
+
+        // Orientation: an empty page turns; a page with writing stays, new pages turn.
+        book.showPage(0)
+        precondition(book.canChangeCurrentPageOrientation)
+        step { book.selectOrientation(.landscape) }
+        let turned = book.currentPage
+        precondition(turned !== first && turned.size == PageSize.a4(.landscape) && turned.paper == .lined)
+        let afterTurn = try saved()
+        precondition(afterTurn.pages[0] == turned.id && afterTurn.size(of: turned.id) == PageSize.a4(.landscape))
+        book.undoManager.undo()
+        precondition(book.currentPage === first && first.size == PageSize.a4Portrait && book.newPageStyle.orientation == .portrait)
+        step { book.addPhoto(image, toPageID: first.id) }
+        precondition(!book.canChangeCurrentPageOrientation)
+        step { book.selectOrientation(.landscape) }
+        precondition(book.currentPage === first && book.newPageStyle.orientation == .landscape)
+        step { book.addPage() }
+        precondition(book.currentPage.size == PageSize.a4(.landscape))
+        step { book.duplicatePage(first) }
+        precondition(book.currentPage.size == PageSize.a4Portrait && book.currentPage.paper == .lined, "a copy keeps its page's style")
+
+        // Export follows each page's orientation.
+        let pdf = try book.export(.pdf, wholeNotebook: true)
+        let document = CGPDFDocument(CGDataProvider(data: pdf[0].data as CFData)!)!
+        let boxes = (1...document.numberOfPages).map { document.page(at: $0)!.getBoxRect(.mediaBox).size }
+        precondition(boxes.map { $0.width > $0.height } == book.pages.map { $0.size.width > $0.size.height })
+
+        // Cover: saved, undoable, and shown in the library summary.
+        step { book.selectCover(.forest) }
+        precondition(book.cover == .forest)
+        do { let ok = try saved().cover == .forest; precondition(ok) }
+        book.undoManager.undo()
+        precondition(book.cover == nil)
+        do { let ok = try saved().cover == nil; precondition(ok) }
+        book.undoManager.redo()
+        precondition(book.close())
+        let summary = try store.summary()
+        precondition(summary.cover == .forest && summary.firstPaper == .lined && summary.name.isEmpty)
+
+        // Reopened, everything is as it was left.
+        let reopened = NotebookModel(store: store)
+        precondition(reopened.pages.map(\.paper) == book.pages.map(\.paper))
+        precondition(reopened.pages.map(\.size) == book.pages.map(\.size))
+        precondition(reopened.newPageStyle == PageStyle(paper: .lined, orientation: .landscape) && reopened.cover == .forest)
+        precondition(reopened.close())
+
+        // Untitled quick notes never clash with each other.
+        precondition(!LibraryNames.isTaken("", among: ["", "A"]) && LibraryNames.unique("", among: [""]) == "")
+        print("PASS: paper, orientation and cover per page and for new pages, undo, export, old notebooks, quick notes")
     }
 }
