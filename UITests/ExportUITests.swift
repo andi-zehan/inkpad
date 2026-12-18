@@ -1,7 +1,7 @@
 import XCTest
 
 /// Export from the editor's export strip: this page or the whole notebook, as PDF or PNG,
-/// through the system Save dialog. The library offers no export.
+/// through the system share sheet. The library offers no export.
 final class ExportUITests: XCTestCase {
     private var app: XCUIApplication!
 
@@ -33,18 +33,34 @@ final class ExportUITests: XCTestCase {
         app.buttons["exportConfirm"].tap()
     }
 
-    /// The Save dialog runs in another process; its Save button and file name field are
-    /// what XCUITest can see. Checks the suggested name, saves, then checks the dialog
-    /// closed without an error. The dialog can take a while to load, the first time especially.
-    private func saveInDialog(expectedName: String? = nil, file: StaticString = #filePath, line: UInt = #line) {
-        let save = app.buttons["DOCPicker.actionButton"]
-        XCTAssertTrue(save.waitForExistence(timeout: 30), "Save dialog appears", file: file, line: line)
-        let field = app.textFields["DOCPicker.filenameTextField"]
+    /// The share sheet. It must open quickly: a lazily made file once froze the app for
+    /// about 6 seconds before it appeared. Its header shows the file's name.
+    private func shareSheet(expectedName: String? = nil, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let start = Date()
+        let caption = app.otherElements["LP.CaptionBar.TopCaption"]
+        XCTAssertTrue(caption.waitForExistence(timeout: 10), "share sheet appears", file: file, line: line)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 4, "share sheet opens without a freeze", file: file, line: line)
         if let expectedName {
-            let name = field.value as? String ?? ""
-            XCTAssertTrue(name.hasSuffix(expectedName), "suggested name “\(name)” ends with “\(expectedName)”",
+            let name = caption.label
+            XCTAssertTrue(name.hasSuffix(expectedName), "share sheet shows “\(name)”, ending with “\(expectedName)”",
                           file: file, line: line)
         }
+        add(XCTAttachment(screenshot: app.screenshot()).named("share-sheet"))
+        return caption
+    }
+
+    /// Picks Save to Files in the share sheet, then saves in the dialog, which runs in
+    /// another process and can take a while to load the first time. Saving closes the
+    /// export strip.
+    private func saveToFiles(expectedName: String? = nil, file: StaticString = #filePath, line: UInt = #line) {
+        _ = shareSheet(expectedName: expectedName, file: file, line: line)
+        // For images, iPadOS lists Save to Files under View More.
+        let saveToFiles = app.cells["Save to Files"]
+        if !saveToFiles.exists { app.cells["View More"].tap() }
+        XCTAssertTrue(saveToFiles.waitForExistence(timeout: 5), "Save to Files is offered", file: file, line: line)
+        saveToFiles.tap()
+        let save = app.buttons["DOCPicker.actionButton"]
+        XCTAssertTrue(save.waitForExistence(timeout: 30), "Save dialog appears", file: file, line: line)
         // A tap while the dialog is still loading is ignored, so tap again until it closes.
         // Saving over an earlier export asks first.
         let replace = app.buttons["Replace"]
@@ -56,25 +72,26 @@ final class ExportUITests: XCTestCase {
         XCTAssertFalse(save.exists, "Save dialog closes", file: file, line: line)
         XCTAssertFalse(app.alerts["Inkpad"].exists, "no error", file: file, line: line)
         XCTAssertTrue(app.otherElements["pageStrip"].exists, file: file, line: line)
+        XCTAssertTrue(app.buttons["exportConfirm"].waitForNonExistence(timeout: 5), "export strip closes", file: file, line: line)
     }
 
     /// The page on screen is the first page of a notebook opened fresh in these tests.
     func testExportPageAsPDF() {
         export("PDF", wholeNotebook: false)
-        saveInDialog(expectedName: "-001")
+        saveToFiles(expectedName: "-001")
     }
 
     func testExportPageAsPNG() {
         export("PNG", wholeNotebook: false)
-        saveInDialog(expectedName: "-001")
+        saveToFiles(expectedName: "-001")
     }
 
     func testExportNotebookAsPDF() {
         export("PDF", wholeNotebook: true)
-        saveInDialog()
+        saveToFiles()
     }
 
-    /// Several files: the dialog picks a folder, so there is no single name to check.
+    /// Several files, so there is no single name to check.
     func testExportNotebookAsPNGs() {
         app.openNotebookIfNeeded()
         XCTAssertTrue(app.otherElements["pageStrip"].waitForExistence(timeout: 10))
@@ -89,7 +106,19 @@ final class ExportUITests: XCTestCase {
             XCTAssertTrue(addPage.waitForNonExistence(timeout: 5))
         }
         export("PNG", wholeNotebook: true)
-        saveInDialog()
+        saveToFiles()
+    }
+
+    /// Closing the share sheet without sending anything keeps the strip open.
+    func testCancelKeepsStripOpen() {
+        export("PDF", wholeNotebook: false)
+        _ = shareSheet()
+        let dismiss = app.otherElements["PopoverDismissRegion"].firstMatch
+        XCTAssertTrue(dismiss.exists)
+        dismiss.tap()
+        XCTAssertTrue(app.otherElements["LP.CaptionBar.TopCaption"].waitForNonExistence(timeout: 5), "share sheet closes")
+        XCTAssertTrue(app.buttons["exportConfirm"].exists, "export strip stays open")
+        XCTAssertFalse(app.alerts["Inkpad"].exists, "no error")
     }
 
     func testLibraryHasNoExport() {

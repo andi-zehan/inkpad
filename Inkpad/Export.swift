@@ -159,10 +159,8 @@ extension NotebookModel {
     }
 }
 
-/// A finished PDF or PNG, for the system's Save to Files dialog (`fileExporter`).
-struct ExportFile: FileDocument {
-    static let readableContentTypes: [UTType] = [.pdf, .png]
-
+/// A finished PDF or PNG, in memory until it is shared.
+struct ExportFile {
     /// The file name, without extension.
     let name: String
     let contentType: UTType
@@ -170,22 +168,55 @@ struct ExportFile: FileDocument {
 
     /// The file name with extension.
     var fullName: String { name + "." + (contentType.preferredFilenameExtension ?? "") }
+}
 
-    init(name: String, contentType: UTType, data: Data) {
-        self.name = name
-        self.contentType = contentType
-        self.data = data
+/// Offers finished files in the system share sheet: Save to Files, Print, AirDrop, Mail and
+/// so on. The files are written to a temporary folder first, so the sheet never has to ask
+/// for them while it opens. (A `ShareLink` whose file was made on request froze the app for
+/// about 6 seconds: see docs/notebooks.md.)
+@MainActor enum ShareSheet {
+    private static var folder: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("Export", isDirectory: true)
     }
 
-    init(configuration: ReadConfiguration) throws {
-        guard let data = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
-        self.init(name: configuration.file.filename ?? "Notebook", contentType: configuration.contentType, data: data)
+    /// Writes the files and shows the share sheet, pointing at `anchor`. `onFinish` is told
+    /// whether the files were sent or saved somewhere, or the error that stopped them.
+    static func present(_ files: [ExportFile], from anchor: UIView,
+                        onFinish: @escaping @MainActor (Result<Bool, Error>) -> Void) throws {
+        guard var presenter = anchor.window?.rootViewController else { return }
+        while let next = presenter.presentedViewController, !next.isBeingDismissed { presenter = next }
+        // Only one export is shared at a time, so anything left in the folder is finished.
+        try? FileManager.default.removeItem(at: folder)
+        let exportFolder = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: exportFolder, withIntermediateDirectories: true)
+        let urls = try files.map { file in
+            let url = exportFolder.appendingPathComponent(file.fullName)
+            try file.data.write(to: url)
+            return url
+        }
+        let controller = UIActivityViewController(activityItems: urls, applicationActivities: nil)
+        controller.popoverPresentationController?.sourceView = anchor
+        controller.popoverPresentationController?.sourceRect = anchor.bounds
+        controller.completionWithItemsHandler = { _, completed, _, error in
+            MainActor.assumeIsolated {
+                try? FileManager.default.removeItem(at: exportFolder)
+                onFinish(error.map { .failure($0) } ?? .success(completed))
+            }
+        }
+        presenter.present(controller, animated: true)
+    }
+}
+
+/// An invisible view behind the Export button, for the share sheet to point at.
+struct ShareSheetAnchor: UIViewRepresentable {
+    let onCreate: (UIView) -> Void
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        onCreate(view)
+        return view
     }
 
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        let wrapper = FileWrapper(regularFileWithContents: data)
-        // Used as the file's name when several files are saved at once.
-        wrapper.preferredFilename = fullName
-        return wrapper
-    }
+    func updateUIView(_ uiView: UIView, context: Context) {}
 }
