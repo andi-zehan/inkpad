@@ -89,20 +89,6 @@ private struct NotebookEditorView: View {
                 await MainActor.run { notebook.addPhoto(image, toPageID: targetPageID); editor.pickedPhoto = nil }
             }
         }
-        .fileExporter(isPresented: Binding(get: { editor.exportedFile != nil }, set: { if !$0 { editor.exportedFile = nil } }),
-                      document: editor.exportedFile, contentType: editor.exportedFile?.contentType ?? .pdf,
-                      defaultFilename: editor.exportedFile?.name) { result in
-            if case .failure(let error) = result { notebook.errorMessage = "The file could not be saved. \(error.localizedDescription)" }
-        }
-        // A second Save dialog, for several files at once, on its own view: two on one view
-        // don't both work.
-        .background {
-            Color.clear
-                .fileExporter(isPresented: Binding(get: { editor.exportedFiles != nil }, set: { if !$0 { editor.exportedFiles = nil } }),
-                              documents: editor.exportedFiles ?? [], contentType: .png) { result in
-                    if case .failure(let error) = result { notebook.errorMessage = "The images could not be saved. \(error.localizedDescription)" }
-                }
-        }
         .onChange(of: notebook.mode) { _, _ in editor.awaitingPastePoint = false }
         .preferredColorScheme(.light)
     }
@@ -224,12 +210,20 @@ private struct NotebookEditorView: View {
         }
     }
 
-    /// Makes the files, then asks where to save them.
+    /// Makes the files, then offers them in the share sheet. The strip stays open behind
+    /// the sheet and closes once the files have gone somewhere; after Cancel it stays, so
+    /// another choice is one tap away.
     private func export(_ format: Export.Format, wholeNotebook: Bool) {
-        notebook.openStrip = nil
+        guard let anchor = editor.exportAnchor else { return }
         do {
             let files = try notebook.export(format, wholeNotebook: wholeNotebook)
-            if files.count == 1 { editor.exportedFile = files[0] } else { editor.exportedFiles = files }
+            try ShareSheet.present(files, from: anchor) { [notebook] result in
+                switch result {
+                case .success(true): if notebook.openStrip == .export { notebook.openStrip = nil }
+                case .success(false): break
+                case .failure(let error): notebook.errorMessage = "The export could not be completed. \(error.localizedDescription)"
+                }
+            }
         } catch { notebook.errorMessage = error.localizedDescription }
     }
 
@@ -349,6 +343,7 @@ private struct NotebookEditorView: View {
                         .buttonStyle(.borderedProminent)
                         .disabled(!(exportWholeNotebook ? notebook.canExport : notebook.canExportCurrentPage))
                         .accessibilityIdentifier("exportConfirm")
+                        .background { ShareSheetAnchor { [editor] in editor.exportAnchor = $0 } }
                         .padding(.trailing, 2)
                 }
             case .clearPage:
@@ -713,8 +708,6 @@ private struct PageStrip: UIViewRepresentable {
     @Published var pickedPhoto: PhotosPickerItem?
     @Published var awaitingPastePoint = false
     @Published var showsSidebar = false
-    /// A finished file waiting for the Save dialog.
-    @Published var exportedFile: ExportFile?
-    /// Several finished files (a notebook's pages as PNGs) waiting for the Save dialog.
-    @Published var exportedFiles: [ExportFile]?
+    /// The Export button's anchor view, for the share sheet to point at.
+    weak var exportAnchor: UIView?
 }
