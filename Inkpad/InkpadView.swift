@@ -736,6 +736,7 @@ private struct PageStrip: UIViewRepresentable {
         let strip = PageStripView(pencilDelegate: notebook)
         strip.onCurrentPageChange = { [weak notebook] in notebook?.showPage($0) }
         strip.onAddPage = { [weak notebook] in notebook?.addPage() }
+        strip.onInsertPageAtStart = { [weak notebook] in notebook?.insertNewPage(at: 0) }
         strip.onNavigationBegan = { [weak notebook] in notebook?.didBeginNavigating() }
         let overlay = strip.overlay
         overlay.onLasso = { [weak notebook] in notebook?.currentPage.select(in: $0) }

@@ -25,7 +25,7 @@ An infinite canvas was considered and **parked**. It's harder to build (an area 
 | Page size | A4. Portrait or landscape, chosen when the notebook is created and fixed after that. |
 | Window fit | Pages fit any window shape (rotation, Split View, Stage Manager) at "fit page". The app never tries to lock orientation. |
 | Paging | Sideways, one page at a time, for both orientations. Swipe left for the next page. |
-| New page | Swiping past the last page shows a "+". Holding the swipe past a threshold creates the page and switches to it. Letting go early snaps back. (Like GoodNotes.) |
+| New page | Swiping past the last page, or before the first, shows a "+". Holding the swipe past a threshold creates a page at that end and switches to it. Letting go early snaps back. (Like GoodNotes.) |
 | Navigator | Thumbnail sidebar, opened from a toolbar button only (no edge swipe). |
 | Sidebar actions | Reorder by dragging, delete, duplicate, insert a page in between. |
 | Library | Several notebooks with folders, laid out like Files. Each cover shows the notebook's first page. |

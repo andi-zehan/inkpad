@@ -40,6 +40,25 @@ final class PageStripUITests: XCTestCase {
         start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
     }
 
+    /// Drags slowly from left to right and holds, before the first page.
+    private func pullRight() {
+        let start = strip.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
+        let end = strip.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.7)
+    }
+
+    /// Crosses the add threshold before the first page quickly and releases without holding.
+    private func pullQuicklyBeforeFirstPage() {
+        let start = strip.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
+        let end = strip.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+    }
+
+    private func goToFirstPage() {
+        for _ in 0..<position.page where position.page > 1 { strip.swipeRight() }
+        waitForPage(1)
+    }
+
     func testSwipeTurnsPages() {
         if position.count == 1 {
             pullLeft()
@@ -71,6 +90,39 @@ final class PageStripUITests: XCTestCase {
         sleep(1)
         XCTAssertEqual(position.count, count, "a quick pull past the threshold without a hold must not add a page")
         XCTAssertEqual(position.page, count, "a quick pull must leave the last existing page selected")
+    }
+
+    func testPullBeforeFirstPageAddsPageAtStart() {
+        goToFirstPage()
+        let count = position.count
+        pullRight()
+        waitForPage(1, count: count + 1)
+        // The page that was first is now second.
+        strip.swipeLeft()
+        waitForPage(2, count: count + 1)
+    }
+
+    func testQuickPullBeforeFirstPageDoesNotAddPageWithoutHold() {
+        goToFirstPage()
+        let count = position.count
+
+        pullQuicklyBeforeFirstPage()
+        sleep(1)
+        XCTAssertEqual(position.count, count, "a quick pull past the threshold without a hold must not add a page")
+        XCTAssertEqual(position.page, 1, "a quick pull must leave the first page selected")
+    }
+
+    /// Undo removes a page added at the start and shows the page that was first again.
+    func testUndoAndRedoAddingAPageAtStart() {
+        goToFirstPage()
+        let count = position.count
+        pullRight()
+        waitForPage(1, count: count + 1)
+
+        app.buttons["Undo"].tap()
+        waitForPage(1, count: count)
+        app.buttons["Redo"].tap()
+        waitForPage(1, count: count + 1)
     }
 
     /// Adding a page is an undo step: undo removes it and shows the page before, even
