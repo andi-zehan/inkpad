@@ -29,6 +29,8 @@
 		ED77E4EFD949EF82FB7BA358 /* ShapeRecognizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 850E5D9182AC2339EACC8A4D /* ShapeRecognizer.swift */; };
 		ED9F10345FEA55736118D347 /* InkpadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9080C0626DF10E15E9568332 /* InkpadView.swift */; };
 		F9DB0CF35C75AE2C9819AB22 /* ToolSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A2DF78E16FFE82B36D06331 /* ToolSettings.swift */; };
+		5A1E0B0C0D0E0F1011121302 /* ShareLab.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1E0B0C0D0E0F1011121301 /* ShareLab.swift */; };
+		5A1E0B0C0D0E0F1011121304 /* ShareLabUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1E0B0C0D0E0F1011121303 /* ShareLabUITests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -67,6 +69,8 @@
 		E1B8662DA319DCE44E8115F4 /* DrawingStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DrawingStore.swift; sourceTree = "<group>"; };
 		EA9694CF770177C58F3A8870 /* LibraryUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryUITests.swift; sourceTree = "<group>"; };
 		F2954302C86C7378AD1A6C46 /* Export.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Export.swift; sourceTree = "<group>"; };
+		5A1E0B0C0D0E0F1011121301 /* ShareLab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareLab.swift; sourceTree = "<group>"; };
+		5A1E0B0C0D0E0F1011121303 /* ShareLabUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareLabUITests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -83,6 +87,7 @@
 			isa = PBXGroup;
 			children = (
 				B3CAB4C8CA4B99B593C753DF /* ExportUITests.swift */,
+				5A1E0B0C0D0E0F1011121303 /* ShareLabUITests.swift */,
 				8B2D3F4A5C6E7B8C9D0E1F2A /* ToolbarUITests.swift */,
 				EA9694CF770177C58F3A8870 /* LibraryUITests.swift */,
 				CF92C0B24F26936B73A1D9F8 /* PageStripUITests.swift */,
@@ -116,6 +121,7 @@
 				9C0B465BB357CE73DE7384B6 /* PageStripView.swift */,
 				13A4C060B3658AAA34706402 /* PageThumbnails.swift */,
 				F2954302C86C7378AD1A6C46 /* Export.swift */,
+				5A1E0B0C0D0E0F1011121301 /* ShareLab.swift */,
 				BE8AF8AED16B8E4FD4AE1CC1 /* SelectionModels.swift */,
 				850E5D9182AC2339EACC8A4D /* ShapeRecognizer.swift */,
 				AADA8979B29DC5746DACCA54 /* ShapeSnap.swift */,
@@ -207,6 +213,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				E4FB6C8445A882DA6613E3E7 /* ExportUITests.swift in Sources */,
+				5A1E0B0C0D0E0F1011121304 /* ShareLabUITests.swift in Sources */,
 				7A1C2E3F4B5D6A7B8C9D0E1F /* ToolbarUITests.swift in Sources */,
 				7E7F948C9A7AFDA08AD6A911 /* LibraryUITests.swift in Sources */,
 				210D0C31C9373A712AA57CA2 /* PageStripUITests.swift in Sources */,
@@ -226,6 +233,7 @@
 				616CB91FDB5980ABB74F3C07 /* NotebookModel.swift in Sources */,
 				4223813BFF7AB0CE01F39A77 /* NotebookStore.swift in Sources */,
 				D8BB83D7CD2392742FC45DCC /* Export.swift in Sources */,
+				5A1E0B0C0D0E0F1011121302 /* ShareLab.swift in Sources */,
 				5FEC6CDB375B32BC91665A60 /* PageModel.swift in Sources */,
 				0521AEAA5446AE1CC70ABEF6 /* PageSidebar.swift in Sources */,
 				CB62EE97725B60AF23BDC203 /* PageStripView.swift in Sources */,
