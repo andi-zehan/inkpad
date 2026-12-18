@@ -68,39 +68,38 @@ enum Export {
         return fileName(for: name) + "-" + String(repeating: "0", count: max(0, digits - number.count)) + number
     }
 
-    /// Makes a PDF in memory. Pages are loaded one at a time through `page`, so a long
-    /// notebook never has every page in memory.
+    /// Keep a private PDF context across suspension points. Only push it onto UIKit's
+    /// drawing stack during a single synchronous page render.
     @MainActor
     static func pdf(title: String, fileName: String, pageCount: Int,
-                    page: (Int) throws -> PageContent) throws -> ExportFile {
-        let format = UIGraphicsPDFRendererFormat()
-        format.documentInfo = [kCGPDFContextTitle as String: title, kCGPDFContextCreator as String: "Inkpad"]
-        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: a4Portrait), format: format)
-        var failure: Error?
-        let data = renderer.pdfData { context in
-            for index in 0..<pageCount {
-                do {
-                    try autoreleasepool {
-                        let content = try page(index)
-                        // Pages can differ in orientation; each PDF page follows its own.
-                        let paper = paperSize(for: content.size)
-                        context.beginPage(withBounds: CGRect(origin: .zero, size: paper), pageInfo: [:])
-                        let cg = context.cgContext
-                        let (scale, origin) = placement(of: content.size, on: paper)
-                        PageView.paper.setFill()
-                        cg.fill(CGRect(origin: .zero, size: paper))
-                        cg.translateBy(x: origin.x, y: origin.y)
-                        cg.scaleBy(x: scale, y: scale)
-                        draw(content, paperScale: scale, in: cg)
-                    }
-                } catch {
-                    failure = error
-                    return
-                }
+                    page: (Int) async throws -> PageContent) async throws -> ExportFile {
+        let data = NSMutableData()
+        let info = [kCGPDFContextTitle as String: title, kCGPDFContextCreator as String: "Inkpad"]
+        guard let consumer = CGDataConsumer(data: data),
+              let cg = CGContext(consumer: consumer, mediaBox: nil, info as CFDictionary) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        for index in 0..<pageCount {
+            let content = try await page(index)
+            autoreleasepool {
+                let paper = paperSize(for: content.size)
+                var box = CGRect(origin: .zero, size: paper)
+                cg.beginPage(mediaBox: &box)
+                cg.translateBy(x: 0, y: paper.height)
+                cg.scaleBy(x: 1, y: -1)
+                UIGraphicsPushContext(cg)
+                PageView.paper.setFill()
+                cg.fill(box)
+                let (scale, origin) = placement(of: content.size, on: paper)
+                cg.translateBy(x: origin.x, y: origin.y)
+                cg.scaleBy(x: scale, y: scale)
+                draw(content, paperScale: scale, in: cg)
+                UIGraphicsPopContext()
+                cg.endPage()
             }
         }
-        if let failure { throw failure }
-        return ExportFile(name: fileName, contentType: .pdf, data: data)
+        cg.closePDF()
+        return ExportFile(name: fileName, contentType: .pdf, data: data as Data)
     }
 
     /// Makes a PNG of one page, at the pixel density the page's ink has in the PDF.
@@ -142,28 +141,33 @@ enum Export {
 }
 
 extension NotebookModel {
-    /// The current page, or the whole notebook, as files to save: one PDF, or one PNG per
-    /// page. From the pages in memory, so unsaved changes are included.
-    func export(_ format: Export.Format, wholeNotebook: Bool) throws -> [ExportFile] {
+    /// Emit one finished file at a time. Yield between pages for progress and cancellation.
+    func export(_ format: Export.Format, wholeNotebook: Bool,
+                progress: (Int, Int) -> Void, emit: (ExportFile) async throws -> Void) async throws {
         guard wholeNotebook ? canExport : canExportCurrentPage else { throw Export.ExportError.unreadablePage }
         let pages = pages
-        let indices = wholeNotebook ? Array(pages.indices) : [currentPageIndex]
-        let content = { (index: Int) throws -> Export.PageContent in
-            let page = pages[index]
-            guard let content = self.contentForPage(page) else { throw Export.ExportError.unreadablePage }
-            return Export.PageContent(drawing: content.drawing, photos: content.photos, size: page.size, paper: page.paper)
+        let first = wholeNotebook ? 0 : currentPageIndex
+        let count = wholeNotebook ? pages.count : 1
+        let title = displayName
+        func content(_ offset: Int) async throws -> Export.PageContent {
+            progress(offset + 1, count)
+            try await Task.sleep(for: .milliseconds(1))
+            try Task.checkCancellation()
+            let page = pages[first + offset]
+            guard let saved = contentForPage(page) else { throw Export.ExportError.unreadablePage }
+            return Export.PageContent(drawing: saved.drawing, photos: saved.photos, size: page.size, paper: page.paper)
         }
-        let pageFileName = { (index: Int) in Export.fileName(for: self.displayName, pageNumber: index + 1, pageCount: pages.count) }
+        func fileName(_ offset: Int) -> String {
+            Export.fileName(for: title, pageNumber: first + offset + 1, pageCount: pages.count)
+        }
         switch format {
         case .pdf:
-            let fileName = wholeNotebook ? Export.fileName(for: displayName) : pageFileName(currentPageIndex)
-            return [try Export.pdf(title: displayName, fileName: fileName,
-                                   pageCount: indices.count) { try content(indices[$0]) }]
+            let name = wholeNotebook ? Export.fileName(for: title) : fileName(0)
+            try await emit(Export.pdf(title: title, fileName: name, pageCount: count, page: content))
         case .png:
-            return try indices.map { index in
-                try autoreleasepool {
-                    Export.png(fileName: pageFileName(index), content: try content(index))
-                }
+            for offset in 0..<count {
+                let page = try await content(offset)
+                try await emit(Export.png(fileName: fileName(offset), content: page))
             }
         }
     }
@@ -189,21 +193,23 @@ struct ExportFile {
         FileManager.default.temporaryDirectory.appendingPathComponent("Export", isDirectory: true)
     }
 
-    /// Writes the files and shows the share sheet, pointing at `anchor`. `onFinish` is told
-    /// whether the files were sent or saved somewhere, or the error that stopped them.
-    static func present(_ files: [ExportFile], from anchor: UIView,
-                        onFinish: @escaping @MainActor (Result<Bool, Error>) -> Void) throws {
-        guard var presenter = anchor.window?.rootViewController else { return }
-        while let next = presenter.presentedViewController, !next.isBeingDismissed { presenter = next }
-        // Only one export is shared at a time, so anything left in the folder is finished.
-        try? FileManager.default.removeItem(at: folder)
+    static func present(_ notebook: NotebookModel, format: Export.Format, wholeNotebook: Bool,
+                        from anchor: UIView, progress: (Int, Int) -> Void,
+                        onFinish: @escaping @MainActor (Result<Bool, Error>) -> Void) async throws {
         let exportFolder = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: exportFolder, withIntermediateDirectories: true)
-        let urls = try files.map { file in
+        var presented = false
+        defer { if !presented { try? FileManager.default.removeItem(at: exportFolder) } }
+        var urls: [URL] = []
+        try await notebook.export(format, wholeNotebook: wholeNotebook, progress: progress) { file in
             let url = exportFolder.appendingPathComponent(file.fullName)
-            try file.data.write(to: url)
-            return url
+            try await Task.detached { try file.data.write(to: url) }.value
+            urls.append(url)
         }
+        try Task.checkCancellation()
+        guard var presenter = anchor.window?.rootViewController else { throw CancellationError() }
+        while let next = presenter.presentedViewController, !next.isBeingDismissed { presenter = next }
+        presented = true
         let controller = UIActivityViewController(activityItems: urls, applicationActivities: nil)
         controller.popoverPresentationController?.sourceView = anchor
         controller.popoverPresentationController?.sourceRect = anchor.bounds

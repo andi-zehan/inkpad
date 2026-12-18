@@ -75,7 +75,8 @@ struct NotebookManifest: Codable, Equatable {
     /// Sets the pages, and keeps styles only for pages still in the notebook.
     mutating func setPages(_ order: [UUID], styles: [UUID: PageStyle] = [:]) {
         pages = order
-        var kept = (pageStyles ?? [:]).filter { key, _ in order.contains { $0.uuidString == key } }
+        let retained = Set(order.map(\.uuidString))
+        var kept = (pageStyles ?? [:]).filter { retained.contains($0.key) }
         for (id, style) in styles { kept[id.uuidString] = style }
         pageStyles = kept.isEmpty ? nil : kept
     }
@@ -297,8 +298,10 @@ struct LibraryManifest: Codable, Equatable {
 /// Names match ignoring case and surrounding spaces, as in Files.
 enum LibraryNames {
     /// The name to show: an untitled quick note shows when it was created.
-    static func display(_ name: String, created: Date) -> String {
-        key(name).isEmpty ? created.formatted(date: .abbreviated, time: .shortened) : name
+    static func display(_ name: String, created: Date, id: UUID) -> String {
+        guard key(name).isEmpty else { return name }
+        // Keep the label stable when notes move between folders or the library is reordered.
+        return created.formatted(date: .abbreviated, time: .shortened) + " · " + id.uuidString.prefix(6)
     }
 
     static func key(_ name: String) -> String {
@@ -422,7 +425,7 @@ struct NotebookSummary: Equatable {
     /// The newest of the notebook's files: a saved page, or a change to its page order or name.
     var modified: Date
 
-    var displayName: String { LibraryNames.display(name, created: created) }
+    var displayName: String { LibraryNames.display(name, created: created, id: id) }
 }
 
 enum NotebookStoreError: LocalizedError {

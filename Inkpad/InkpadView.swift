@@ -15,6 +15,11 @@ private struct NotebookEditorView: View {
     @ObservedObject var notebook: NotebookModel
     @ObservedObject var page: PageModel
     let onClose: () -> Void
+    @EnvironmentObject private var library: LibraryModel
+    @State private var exportTask: Task<Void, Never>?
+    @State private var exportStatus = ""
+    @State private var editingTitle = false
+    @State private var draftTitle = ""
     @StateObject private var editor = EditorState()
     @Namespace private var glassNamespace
     /// The export strip's last choices, kept across launches. PNG of this page at first.
@@ -70,6 +75,36 @@ private struct NotebookEditorView: View {
                 .padding(.horizontal, 8)
                 .padding(.top, 8)
         }
+        .allowsHitTesting(exportTask == nil)
+        .accessibilityHidden(exportTask != nil)
+        .overlay {
+            if exportTask != nil {
+                ZStack {
+                    Color.black.opacity(0.15).ignoresSafeArea()
+                    VStack(spacing: 14) {
+                        ProgressView(exportStatus)
+                        Button("Cancel") { exportTask?.cancel() }.buttonStyle(.bordered)
+                    }
+                    .padding(24)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                }
+            }
+        }
+        .onDisappear { exportTask?.cancel() }
+        .alert("Notebook name", isPresented: $editingTitle) {
+            TextField(notebook.displayName, text: $draftTitle)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") {
+                library.rename(.notebook(notebook.notebookID), to: draftTitle)
+                if let error = library.errorMessage {
+                    notebook.errorMessage = error
+                    library.errorMessage = nil
+                }
+            }
+            .disabled(draftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || titleTaken)
+        } message: {
+            if titleTaken { Text("A notebook with this name already exists in this folder.") }
+        }
         .alert("Inkpad", isPresented: Binding(
             get: { notebook.errorMessage != nil },
             set: { if !$0 { notebook.errorMessage = nil } }
@@ -80,7 +115,7 @@ private struct NotebookEditorView: View {
         }
         .onChange(of: editor.pickedPhoto) { _, item in
             guard let item else { return }
-            let targetPageID = page.id
+            let targetPageID = page.importID
             Task {
                 guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) else {
                     await MainActor.run { notebook.errorMessage = "The selected photo could not be opened."; editor.pickedPhoto = nil }
@@ -91,6 +126,10 @@ private struct NotebookEditorView: View {
         }
         .onChange(of: notebook.mode) { _, _ in editor.awaitingPastePoint = false }
         .preferredColorScheme(.light)
+    }
+
+    private var titleTaken: Bool {
+        library.isNameTaken(draftTitle, kind: .notebook, in: library.parent(of: notebook.notebookID), excluding: notebook.notebookID)
     }
 
     private var toolbar: some View {
@@ -220,17 +259,25 @@ private struct NotebookEditorView: View {
     /// the sheet and closes once the files have gone somewhere; after Cancel it stays, so
     /// another choice is one tap away.
     private func export(_ format: Export.Format, wholeNotebook: Bool) {
-        guard let anchor = editor.exportAnchor else { return }
-        do {
-            let files = try notebook.export(format, wholeNotebook: wholeNotebook)
-            try ShareSheet.present(files, from: anchor) { [notebook] result in
-                switch result {
-                case .success(true): if notebook.openStrip == .export { notebook.openStrip = nil }
-                case .success(false): break
-                case .failure(let error): notebook.errorMessage = "The export could not be completed. \(error.localizedDescription)"
+        guard let anchor = editor.exportAnchor, exportTask == nil else { return }
+        exportStatus = "Preparing export…"
+        exportTask = Task {
+            defer { exportTask = nil }
+            do {
+                try await ShareSheet.present(notebook, format: format, wholeNotebook: wholeNotebook,
+                                             from: anchor, progress: { index, count in
+                    exportStatus = "Preparing page \(index) of \(count)"
+                }) { [notebook] result in
+                    switch result {
+                    case .success(true): if notebook.openStrip == .export { notebook.openStrip = nil }
+                    case .success(false): break
+                    case .failure(let error): notebook.errorMessage = "The export could not be completed. \(error.localizedDescription)"
+                    }
                 }
-            }
-        } catch { notebook.errorMessage = error.localizedDescription }
+            } catch is CancellationError {
+                // Leave the strip open to retry with another scope.
+            } catch { notebook.errorMessage = error.localizedDescription }
+        }
     }
 
     private func widthButton(index: Int) -> some View {
@@ -333,27 +380,36 @@ private struct NotebookEditorView: View {
                     .accessibilityLabel("Return to \(notebook.writingTool.name) after one eraser stroke")
                 }
             case .export:
-                HStack(spacing: 10) {
-                    SlidingSwitch(selection: $exportFormat, options: [.png, .pdf]) { format in
-                        FileBadge(text: format == .pdf ? "PDF" : "PNG",
-                                  tint: format == .pdf ? Color(red: 0.84, green: 0.20, blue: 0.17) : Color(red: 0.16, green: 0.47, blue: 0.85))
-                            .frame(width: 44)
-                    } accessibilityLabel: { $0 == .pdf ? "PDF" : "PNG" }
-                    SlidingSwitch(selection: $exportWholeNotebook, options: [false, true],
-                                  isEnabled: { $0 ? notebook.canExport : notebook.canExportCurrentPage }) { whole in
-                        Text(whole ? "Whole Notebook" : "This Page")
-                            .font(.system(size: 13, weight: .medium))
-                    } accessibilityLabel: { $0 ? "Whole Notebook" : "This Page" }
-                    Button("Export") { export(exportFormat, wholeNotebook: exportWholeNotebook) }
-                        .font(.system(size: 14, weight: .semibold))
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!(exportWholeNotebook ? notebook.canExport : notebook.canExportCurrentPage))
-                        .accessibilityIdentifier("exportConfirm")
-                        .background { ShareSheetAnchor { [editor] in editor.exportAnchor = $0 } }
-                        .padding(.trailing, 2)
+                VStack(spacing: 5) {
+                    HStack(spacing: 10) {
+                        SlidingSwitch(selection: $exportFormat, options: [.png, .pdf]) { format in
+                            FileBadge(text: format == .pdf ? "PDF" : "PNG",
+                                      tint: format == .pdf ? Color(red: 0.84, green: 0.20, blue: 0.17) : Color(red: 0.16, green: 0.47, blue: 0.85))
+                                .frame(width: 44)
+                        } accessibilityLabel: { $0 == .pdf ? "PDF" : "PNG" }
+                        SlidingSwitch(selection: $exportWholeNotebook, options: [false, true],
+                                      isEnabled: { $0 ? notebook.canExport : notebook.canExportCurrentPage }) { whole in
+                            Text(whole ? "Whole Notebook" : "This Page")
+                                .font(.system(size: 13, weight: .medium))
+                        } accessibilityLabel: { $0 ? "Whole Notebook" : "This Page" }
+                        Button("Export") { export(exportFormat, wholeNotebook: exportWholeNotebook) }
+                            .font(.system(size: 14, weight: .semibold))
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!(exportWholeNotebook ? notebook.canExport : notebook.canExportCurrentPage))
+                            .accessibilityIdentifier("exportConfirm")
+                            .background { ShareSheetAnchor { [editor] in editor.exportAnchor = $0 } }
+                            .padding(.trailing, 2)
+                    }
+                    if exportFormat == .png {
+                        Text("Look under View More for Save to Files.").font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
             case .style:
-                styleStrip
+                ViewThatFits(in: .vertical) {
+                    styleStrip.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { styleStrip }
+                }
+                .frame(maxWidth: 560)
             case .clearPage:
                 VStack(spacing: 8) {
                     Text("Remove all ink and photos? You can undo this action.")
@@ -383,6 +439,10 @@ private struct NotebookEditorView: View {
     private var styleStrip: some View {
         let canTurn = notebook.canChangeCurrentPageOrientation
         return VStack(alignment: .leading, spacing: 8) {
+            Text("This page").font(.headline)
+            Text(canTurn ? "Paper and orientation also set the defaults for new pages." :
+                 "This page contains ink or photos. Only new pages can change orientation.")
+                .font(.footnote)
             styleRow("Paper") {
                 ForEach(PaperStyle.allCases, id: \.self) { paper in
                     styleChoice(page.paper == paper, title: paper.title, label: "\(paper.title) paper") {
@@ -392,15 +452,30 @@ private struct NotebookEditorView: View {
                     }
                 }
             }
-            styleRow("Pages") {
+            styleRow(canTurn ? "Orientation" : "New pages") {
                 ForEach([PageOrientation.portrait, .landscape], id: \.self) { orientation in
-                    styleChoice(notebook.newPageStyle.orientation == orientation, title: orientation.title, label: orientation.title) {
+                    styleChoice((canTurn ? page.style.orientation : notebook.newPageStyle.orientation) == orientation, title: orientation.title, label: orientation.title) {
                         notebook.selectOrientation(orientation)
                     } preview: {
-                        PaperPreview(paper: page.paper, orientation: orientation).frame(width: 40, height: 40)
+                        PaperPreview(paper: canTurn ? page.paper : notebook.newPageStyle.paper, orientation: orientation).frame(width: 40, height: 40)
                     }
                 }
             }
+            Text("New pages · \(notebook.newPageStyle.paper.title) · \(notebook.newPageStyle.orientation.title)")
+                .font(.subheadline)
+            if page.style != notebook.newPageStyle {
+                Button("Use this page’s style for new pages") { notebook.useCurrentStyleForNewPages() }
+                    .font(.subheadline).buttonStyle(.bordered)
+            }
+            Divider()
+            Button {
+                draftTitle = notebook.name
+                editingTitle = true
+            } label: {
+                Label(notebook.name.isEmpty ? "Name this notebook" : notebook.name, systemImage: "pencil")
+                    .lineLimit(1)
+            }
+            .accessibilityLabel("Rename notebook")
             styleRow("Cover") {
                 styleChoice(notebook.cover == nil, title: "None", label: "No cover") {
                     notebook.selectCover(nil)
@@ -417,25 +492,17 @@ private struct NotebookEditorView: View {
                     }
                 }
             }
-            Text(canTurn || page.style.orientation == notebook.newPageStyle.orientation
-                 ? "Paper and orientation apply to this page and to pages you add after it."
-                 : "Paper applies to this page and new pages. This page has writing, so only new pages turn.")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 6)
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 2)
     }
 
     private func styleRow<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        HStack(spacing: 4) {
-            Text(title)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 52, alignment: .leading)
-                .padding(.leading, 6)
-            content()
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.subheadline.weight(.semibold))
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 5)], alignment: .leading, spacing: 6) {
+                content()
+            }
         }
     }
 
@@ -444,9 +511,10 @@ private struct NotebookEditorView: View {
         Button(action: action) {
             VStack(spacing: 3) {
                 preview()
-                Text(title).font(.system(size: 10, weight: selected ? .semibold : .medium)).lineLimit(1)
+                Text(title).font(.caption.weight(selected ? .semibold : .medium)).multilineTextAlignment(.center)
             }
-            .frame(width: 62, height: 60)
+            .frame(maxWidth: .infinity, minHeight: 64)
+            .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2) }
             .background(selected ? Color.blue.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 11))
             .contentShape(Rectangle())
         }

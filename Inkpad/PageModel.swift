@@ -41,6 +41,8 @@ enum PageEditError: LocalizedError {
 @MainActor
 final class PageModel: NSObject, ObservableObject, Identifiable, PKCanvasViewDelegate {
     let id: UUID
+    /// Turning a blank page gives it a new storage ID but keeps pending picker requests.
+    let importID: UUID
     @Published private(set) var photos: [PagePhoto] = []
     @Published private(set) var selection: PageSelection? {
         didSet { selectionStrokeCount = selection == nil ? nil : (liveCanvas?.drawing ?? unloadedDrawing ?? PKDrawing()).strokes.count }
@@ -99,8 +101,9 @@ final class PageModel: NSObject, ObservableObject, Identifiable, PKCanvasViewDel
     var style: PageStyle { PageStyle(paper: paper, orientation: size.width > size.height ? .landscape : .portrait) }
     var canClear: Bool { !hasUnreadableDrawing && (hasInk || !photos.isEmpty) }
 
-    init(id: UUID = UUID(), size: CGSize, paper: PaperStyle = .squared, undoManager: UndoManager) {
+    init(id: UUID = UUID(), importID: UUID? = nil, size: CGSize, paper: PaperStyle = .squared, undoManager: UndoManager) {
         self.id = id
+        self.importID = importID ?? id
         self.size = size
         self.paper = paper
         self.undoManager = undoManager

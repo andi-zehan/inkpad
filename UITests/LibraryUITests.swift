@@ -82,7 +82,15 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(app.buttons["No cover"].isSelected, "the cover change is undone")
         XCTAssertTrue(app.buttons["Lined paper"].isSelected, "only the cover change is undone")
         app.buttons["Navy cover"].tap()
+        let noteName = "Capture \(UUID().uuidString.prefix(6))"
+        app.buttons["Rename notebook"].tap()
+        let title = app.alerts.textFields.firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 3))
+        title.tap()
+        title.typeText(noteName)
+        app.alerts.buttons["Save"].tap()
         app.showLibrary()
+        XCTAssertTrue(notebook(noteName).waitForExistence(timeout: 3))
         add(XCTAttachment(screenshot: app.screenshot()).named("library-with-cover"))
 
         let name = "Covered \(String(UUID().uuidString.prefix(4)))"

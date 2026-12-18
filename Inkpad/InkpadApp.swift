@@ -10,6 +10,7 @@ struct InkpadApp: App {
             Group {
                 if let notebook = library.openNotebook {
                     InkpadView(notebook: notebook, onClose: { library.closeNotebook() })
+                        .environmentObject(library)
                         .id(ObjectIdentifier(notebook))
                 } else {
                     LibraryView(library: library)
