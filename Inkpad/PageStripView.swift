@@ -24,6 +24,8 @@ final class PageStripView: UIView, UIScrollViewDelegate {
         static let maxZoomOverFit: CGFloat = 4
         /// How far past the first or last page a swipe must pull to create a page.
         static let addPageOverscroll: CGFloat = 110
+        /// How long a page added by pulling takes to slide into place.
+        static let addPageSlideDuration: TimeInterval = 0.45
     }
 
     /// The end of the notebook a pull adds a page at.
@@ -53,6 +55,11 @@ final class PageStripView: UIView, UIScrollViewDelegate {
     private var addHold: Task<Void, Never>?
     private var holdPosition: CGFloat?
     private var addedDuringDrag = false
+    /// Set from a successful hold until the new page has slid into place. While set, the
+    /// "+" stays as it is so it can fade out under the arriving page.
+    private var addSlide: Edge?
+    private var awaitingAddedPage = false
+    private var addSlideFallback: Task<Void, Never>?
     /// The edge whose "+" is pulled far enough to add a page by holding, if any.
     private var armedEdge: Edge? {
         didSet {
@@ -115,6 +122,12 @@ final class PageStripView: UIView, UIScrollViewDelegate {
     /// Scrolls to `current` if it isn't the page on screen (a new page, or undo elsewhere).
     func update(pages: [PageModel], current: Int) {
         if pages.map(\.id) != slots.map(\.page.id) {
+            let slideEdge = awaitingAddedPage ? addSlide : nil
+            awaitingAddedPage = false
+            addSlideFallback?.cancel()
+            let oldIndex = currentIndex
+            let oldOffset = pager.contentOffset.x
+            let oldIndicatorX = slideEdge.map { indicator(for: $0).center.x }
             // Keep the page on screen where it is (a reorder or a page added elsewhere just
             // moves the pages around it); if it was removed, go straight to the new current page.
             let shownID = slots.indices.contains(currentIndex) ? slots[currentIndex].page.id : nil
@@ -137,11 +150,70 @@ final class PageStripView: UIView, UIScrollViewDelegate {
                 currentIndex = min(max(current, 0), slots.count - 1)
             }
             layoutPages()
+            if let slideEdge, let oldIndicatorX, slots.indices.contains(current), current != currentIndex {
+                // Pages before the one on screen shift everything by whole pages.
+                let shift = CGFloat(currentIndex - oldIndex) * slotStride
+                slideToAddedPage(current, edge: slideEdge, fromOffset: oldOffset + shift,
+                                 indicatorX: oldIndicatorX + shift)
+                return
+            }
+            if slideEdge != nil { finishAddSlide() }
         }
         guard slots.indices.contains(current), current != currentIndex else { return }
-        // The hold already earned the new page. Move to it directly while the finger is
-        // still down so the old overscroll cannot spring back first.
-        show(page: current, animated: window != nil && !(addedDuringDrag && pager.isDragging))
+        show(page: current, animated: window != nil)
+    }
+
+    /// Slides from where a pull left the strip onto the page it added. The view starts
+    /// exactly where it was, the new page fades in over the "+", then settles without
+    /// overshooting.
+    private func slideToAddedPage(_ index: Int, edge: Edge, fromOffset: CGFloat, indicatorX: CGFloat) {
+        let indicator = indicator(for: edge)
+        let slot = slots[index]
+        pager.contentOffset = CGPoint(x: fromOffset, y: 0)
+        indicator.center.x = indicatorX
+        slot.alpha = 0
+        scrollingToPage = true
+        currentIndex = index
+        resetZoom(except: nil)
+        refreshLivePages()
+        pageDidChange()
+        guard window != nil else {
+            pager.contentOffset = CGPoint(x: CGFloat(index) * slotStride, y: 0)
+            slot.alpha = 1
+            finishAddSlide()
+            return
+        }
+        UIView.animate(withDuration: Layout.addPageSlideDuration, delay: 0, usingSpringWithDamping: 1,
+                       initialSpringVelocity: 0, options: [.beginFromCurrentState]) {
+            self.pager.contentOffset = CGPoint(x: CGFloat(index) * self.slotStride, y: 0)
+            slot.alpha = 1
+            indicator.alpha = 0
+        } completion: { _ in
+            slot.alpha = 1
+            self.finishAddSlide()
+        }
+    }
+
+    private func finishAddSlide() {
+        addSlide = nil
+        awaitingAddedPage = false
+        addSlideFallback?.cancel()
+        scrollingToPage = false
+        armedEdge = nil
+        positionAddIndicators()
+        updateAddIndicator()
+        resetZoom(except: currentIndex)
+    }
+
+    /// The notebook didn't add the page (it could not be saved): go back to the page on screen.
+    private func abandonAddSlide() {
+        guard awaitingAddedPage else { return }
+        finishAddSlide()
+        show(page: currentIndex, animated: window != nil)
+    }
+
+    private func indicator(for edge: Edge) -> AddPageIndicator {
+        edge == .start ? startIndicator : endIndicator
     }
 
     private func show(page index: Int, animated: Bool) {
@@ -205,13 +277,16 @@ final class PageStripView: UIView, UIScrollViewDelegate {
             slot.topReserve = topReserve
             slot.fitPage()
         }
-        let indicatorY = topReserve + (bounds.height - topReserve) / 2
-        startIndicator.center = CGPoint(x: -Layout.addPageOverscroll / 2, y: indicatorY)
-        endIndicator.center = CGPoint(x: CGFloat(slots.count) * slotStride + Layout.addPageOverscroll / 2 - Layout.gap,
-                                      y: indicatorY)
+        positionAddIndicators()
         pager.contentOffset = CGPoint(x: CGFloat(currentIndex) * slotStride, y: 0)
         refreshLivePages()
         pageDidChange()
+    }
+
+    private func positionAddIndicators() {
+        let y = topReserve + (bounds.height - topReserve) / 2
+        startIndicator.center = CGPoint(x: -Layout.addPageOverscroll / 2, y: y)
+        endIndicator.center = CGPoint(x: CGFloat(slots.count) * slotStride + Layout.addPageOverscroll / 2 - Layout.gap, y: y)
     }
 
     // MARK: UIScrollViewDelegate (pager and page slots)
@@ -260,7 +335,7 @@ final class PageStripView: UIView, UIScrollViewDelegate {
         if addedDuringDrag, slots.indices.contains(currentIndex) {
             targetContentOffset.pointee.x = CGFloat(currentIndex) * slotStride
         }
-        armedEdge = nil
+        if addSlide == nil { armedEdge = nil }
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
@@ -285,6 +360,7 @@ final class PageStripView: UIView, UIScrollViewDelegate {
     /// Before the first page or past the last, a "+" appears; holding the pull creates a
     /// page at that end.
     private func updateAddIndicator() {
+        guard addSlide == nil else { return }
         let startOverscroll = -pager.contentOffset.x
         let endOverscroll = pager.contentOffset.x - max(0, pager.contentSize.width - pager.bounds.width)
         startIndicator.alpha = min(1, max(0, startOverscroll / Layout.addPageOverscroll))
@@ -316,8 +392,19 @@ final class PageStripView: UIView, UIScrollViewDelegate {
               touches.blockReason(ignoringPalms: false) == nil else { return }
         cancelAddHold()
         addedDuringDrag = true
-        armedEdge = nil
         dragStartIndex = nil
+        // The page is earned: stop following the finger and hold the pull where it is, so
+        // the new page can slide in from there (see `slideToAddedPage`).
+        addSlide = edge
+        awaitingAddedPage = true
+        let offset = pager.contentOffset
+        cancelActive(pager.panGestureRecognizer)
+        pager.setContentOffset(offset, animated: false)
+        addSlideFallback = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled else { return }
+            self?.abandonAddSlide()
+        }
         switch edge {
         case .start: onInsertPageAtStart?()
         case .end: onAddPage?()
